@@ -858,11 +858,18 @@ buildBoxes();
    weekday streak and streak shields carry over, since they measure your habits, not the buildings. */
 const WORLD = "keep";
 const WORLDS = { keep: { name: "Keep", icon: "🏰" }, treehouse: { name: "Treehouse", icon: "🌳" } };
+/* Each world keeps its own save (the Keep's is the original "climb"), plus a marker naming the world
+   in charge. A page never writes the other world's save unless you erase it, so even if Lively shows
+   one page a stale copy of storage, the worst case is a late switch dialog, never lost progress. */
+const SAVE_KEY = { keep: "climb", treehouse: "climb_treehouse" }, OWNER_KEY = "world_owner";
+const OTHER = WORLD === "keep" ? "treehouse" : "keep";
 let locked = false;
-function ownerOf(save) { return save && (save.lifetime > 0 || (save.unlocked || []).length) ? (save.world || "keep") : null; }
-const savedOwner = ownerOf(readJson("climb", null));
-if (savedOwner && savedOwner !== WORLD) locked = true;
-let G = loadGame(locked);
+function hasProgress(save) { return !!save && (save.claimed || save.lifetime > 0 || (save.unlocked || []).length > 0); }   // claimed: started with the erase button
+// The world in charge: the marker, or for saves from before there were two worlds, whichever has progress
+function owner() { return localStorage.getItem(OWNER_KEY) || (hasProgress(readJson(SAVE_KEY.keep, null)) ? "keep" : null); }
+function otherOwns() { return owner() === OTHER && hasProgress(readJson(SAVE_KEY[OTHER], null)); }
+if (otherOwns()) locked = true;
+let G = loadGame();
 G.world = WORLD;
 function loadGame(blank) {
   const fresh = {
@@ -872,14 +879,20 @@ function loadGame(blank) {
   };
   if (blank) return fresh;
   try {
-    const g = Object.assign(fresh, JSON.parse(localStorage.getItem("climb") || "{}"));
+    const g = Object.assign(fresh, JSON.parse(localStorage.getItem(SAVE_KEY[WORLD]) || "{}"));
     g.clears = Object.assign({ school: 0, work: 0, personal: 0, other: 0 }, g.clears);
     g.unlocked = (g.unlocked || []).filter(id => UNLOCKS.some(u => u.id === id));   // drop rewards from older versions
     g.hadToday = g.hadToday || {};
     return g;
   } catch (e) { return fresh; }
 }
-function saveGame() { if (!locked) localStorage.setItem("climb", JSON.stringify(G)); }
+// Check before every write: if the other wallpaper owns the save (even one this page missed at startup), lock instead of overwriting it
+function saveGame() {
+  if (locked) return;
+  if (otherOwns()) { locked = true; showSwitch(); return; }
+  if (localStorage.getItem(OWNER_KEY) !== WORLD) localStorage.setItem(OWNER_KEY, WORLD);
+  localStorage.setItem(SAVE_KEY[WORLD], JSON.stringify(G));
+}
 // Streaks count weekdays only: Saturdays and Sundays never add to a streak or break it
 function parseKey(k) { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); }
 function missedWeekdays(lastKey) {   // weekdays strictly between the last lit beacon and today
@@ -1072,7 +1085,7 @@ document.getElementById("gear").addEventListener("click", e => {
 });
 
 function showSwitch() {
-  const old = readJson("climb", {}) || {}, other = WORLDS[ownerOf(old)] || WORLDS.keep, me = WORLDS[WORLD];
+  const old = readJson(SAVE_KEY[OTHER], {}) || {}, other = WORLDS[OTHER], me = WORLDS[WORLD];
   const clears = Object.values(old.clears || {}).reduce((a, b) => a + b, 0);
   const sk = old.streak || 0, sh = old.shields || 0;
   document.getElementById("switchTitle").textContent = other.icon + " Your progress belongs to the " + other.name;
@@ -1099,11 +1112,13 @@ document.getElementById("switchGo").addEventListener("click", e => {
   startHere();
 });
 function startHere() {
-  const old = readJson("climb", {}) || {};
+  const old = readJson(SAVE_KEY[OTHER], {}) || {};
   G = loadGame(true);
-  Object.assign(G, { world: WORLD, streak: old.streak || 0, lastHit: old.lastHit || null, shields: old.shields || 0 });
+  Object.assign(G, { world: WORLD, claimed: true, streak: old.streak || 0, lastHit: old.lastHit || null, shields: old.shields || 0 });
   G.bestStreak = activeStreak();   // gear for the streak you're on comes back with the next beacon
   locked = false;
+  localStorage.removeItem(SAVE_KEY[OTHER]);   // the player chose to erase the other world
+  localStorage.setItem(OWNER_KEY, WORLD);
   saveGame();
   document.getElementById("switch").hidden = true;
   knight.jobs = []; knight.carry = null;
@@ -1113,9 +1128,7 @@ function startHere() {
 }
 // The other wallpaper took the save over (two screens, or it was switched while this one kept running)
 addEventListener("storage", e => {
-  if (e.key !== "climb" || locked) return;
-  const owner = ownerOf(readJson("climb", null));
-  if (owner && owner !== WORLD) { locked = true; showSwitch(); }
+  if ([OWNER_KEY, SAVE_KEY.keep, SAVE_KEY.treehouse].includes(e.key) && !locked && otherOwns()) { locked = true; showSwitch(); }
 });
 
 // Big moments play one at a time so banners never overlap
@@ -1406,7 +1419,7 @@ function knightPal(stoneStatue) {
 
 /* ---------- Settlement ---------- */
 const CX = 240;
-const SITES = { personal: 128, school: 168, core: 240, work: 302, other: 345 };
+const SITES = { other: 130, school: 170, core: 240, work: 312, personal: 352 };   // centre of each label's district
 function tierOf(k) { return UNLOCKS.filter(u => u.src === k && WS.unlocked.has(u.id)).length; }
 
 function drawCore(st) {
