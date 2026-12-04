@@ -436,7 +436,7 @@ const K_UNLOCKS = [
   { id: "golden",      src: "streak",   at: 12, icon: "✨", name: "Golden armor",       desc: "Beacon lit 12 weekdays in a row" },
   { id: "royal",       src: "streak",   at: 20, icon: "👑", name: "Royal crest & cape", desc: "Beacon lit 20 weekdays in a row" },
 ];
-// Same knight, same armor: in the Treehouse, his armor comes from streaks of lit lanterns
+// The Treehouse's extras
 const T_UNLOCKS = [
   { id: "bookcrate",   src: "school",   at: 2,  icon: "📚", name: "Crate of books",    desc: "Something to read up there" },
   { id: "chalkboard",  src: "school",   at: 5,  icon: "📝", name: "Chalkboard",        desc: "Plans and sums in chalk" },
@@ -463,10 +463,11 @@ const T_UNLOCKS = [
   { id: "fireflies",   src: "perfect",  at: 4,  icon: "✨", name: "Fireflies",         desc: "They come out after dark" },
   { id: "bear",        src: "perfect",  at: 7,  icon: "🐻", name: "Carved bear",       desc: "Whittled from a stump" },
   { id: "owl",         src: "perfect",  at: 12, icon: "🦉", name: "Owl friend",        desc: "Roosts on your highest roof" },
-  { id: "chainmail",   src: "streak",   at: 3,  icon: "⛓️", name: "Chainmail",          desc: "Lantern lit 3 weekdays in a row" },
-  { id: "plate",       src: "streak",   at: 6,  icon: "🛡️", name: "Plate armor",        desc: "Lantern lit 6 weekdays in a row" },
-  { id: "golden",      src: "streak",   at: 12, icon: "✨", name: "Golden armor",       desc: "Lantern lit 12 weekdays in a row" },
-  { id: "royal",       src: "streak",   at: 20, icon: "👑", name: "Royal crest & cape", desc: "Lantern lit 20 weekdays in a row" },
+// He arrives in his Keep armor; lantern streaks earn him a woodsman's outfit, piece by piece
+  { id: "hood",        src: "streak",   at: 3,  icon: "🍃", name: "Woodsman's hood",    desc: "Lantern lit 3 weekdays in a row" },
+  { id: "tunic",       src: "streak",   at: 6,  icon: "🧥", name: "Leather tunic",      desc: "Lantern lit 6 weekdays in a row" },
+  { id: "jerkin",      src: "streak",   at: 12, icon: "🌲", name: "Forest jerkin",      desc: "Lantern lit 12 weekdays in a row" },
+  { id: "rangercloak", src: "streak",   at: 20, icon: "🏹", name: "Ranger's cloak",     desc: "Lantern lit 20 weekdays in a row" },
 ];
 const UNLOCKS = PLACE === "treehouse" ? T_UNLOCKS : K_UNLOCKS;
 const SRC_LABEL = { school: "📜 School clears", work: "⚒️ Work clears", personal: "🏡 Personal clears",
@@ -1196,7 +1197,7 @@ function gameEvent(ev) {
   else if (ev.kind === "oak") { icon = "🗺️"; title = "A NEW PLACE"; sub = "The oak is grown · <b>The Treehouse</b> is on your map"; }
   else if (ev.kind === "unlock") {
     icon = ev.item.icon;
-    title = ["chainmail", "plate", "golden", "royal"].includes(ev.item.id) ? "ARMOR EARNED" : TXT.newThing;
+    title = ["chainmail", "plate", "golden", "royal"].includes(ev.item.id) ? "ARMOR EARNED" : ["hood", "tunic", "jerkin", "rangercloak"].includes(ev.item.id) ? "OUTFIT EARNED" : TXT.newThing;
     sub = "<b>" + esc(ev.item.name) + "</b> · " + esc(ev.item.desc);
   }
   b.innerHTML = '<div class="icon-big">' + icon + '</div><div class="big">' + title + '</div><div class="sub">' + sub + "</div>";
@@ -1514,9 +1515,25 @@ function spr(rows, x, y, pal, flip) {
 }
 const ARMOR_ELSEWHERE = new Set(Object.values(SAVE_KEY).filter(k => k !== SAVE_KEY[PLACE]).flatMap(k => (readJson(k, {}) || {}).unlocked || []));
 function armorTier() { const U = new Set([...WS.unlocked, ...ARMOR_ELSEWHERE]); return U.has("golden") ? 3 : U.has("plate") ? 2 : U.has("chainmail") ? 1 : 0; }
+/* Once he earns the hood, the knight dresses for the woods in the Treehouse: a green hood (his face shows where the visor was),
+   a feather instead of a plume, a leather tunic, a cloak and a satchel instead of a shield.
+   Each piece he earns upgrades it: plain leather, studded leather, a forest-green jerkin, then a ranger's cloak with gold trim. */
+const WOODSMAN = [
+  { a: "#8a5a35", A: "#6b4226", h: "#4f7a3a", c: "#3a5a2c", p: "#e8dcc0" },
+  { a: "#7a5032", A: "#8a8f98", h: "#4a7336", c: "#355428", p: "#e8dcc0" },
+  { a: "#3f7a44", A: "#6b4226", h: "#3d6b33", c: "#2f4f26", p: "#c0392b" },
+  { a: "#3f7a44", A: "#d9a441", h: "#3d6b33", c: "#2f4f26", p: "#ffd24a" },
+];
+function woodsmanPal(t, royal) {
+  const o = WOODSMAN[t];
+  return { h: o.h, v: "#e8b98a", p: o.p, a: o.a, A: o.A, c: royal ? "#1f4a33" : o.c, S: t >= 3 ? "#b8892b" : "#8a5a34",
+    l: "#4a3a2a", b: "#3b2716", w: "#8a8f98", t: "#6b4226" };
+}
 function knightPal(stoneStatue) {
   if (stoneStatue) return { a: "#9a958c", A: "#7b766e", h: "#a8a399", v: "#5a5650", p: "#8e8a83", c: "#857f77", S: "#8e8a83", l: "#7b766e", b: "#6d6a64", w: "#9a958c", t: "#7b766e" };
   const royal = WS.unlocked.has("royal") || ARMOR_ELSEWHERE.has("royal"), t = armorTier();
+  const U = WS.unlocked;
+  if (PLACE === "treehouse" && U.has("hood")) return woodsmanPal(U.has("rangercloak") ? 3 : U.has("jerkin") ? 2 : U.has("tunic") ? 1 : 0, U.has("rangercloak"));
   return Object.assign({}, ARMOR[t], { p: royal ? "#ffd24a" : "#c0392b", c: royal ? "#5b2a96" : "#8b1e2d", S: t >= 3 ? "#b8892b" : "#2e5aa8", l: "#3f4450", b: "#2a1d14", w: "#aab3bd", t: "#6b4226" });
 }
 
