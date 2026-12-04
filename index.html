@@ -138,7 +138,7 @@
     border: 2px solid #4a4452; border-radius: 4px; backdrop-filter: blur(4px);
     box-shadow: inset 0 0 0 1px rgba(255,255,255,.05), 0 4px 0 rgba(0,0,0,.35), 0 10px 30px rgba(0,0,0,.35);
   }
-  /* Two columns stacked from the top (School over Personal, Work over Everything else).
+  /* Two columns stacked from the top (School over Everything else, Work over Personal).
      Each box is only as tall as its tasks; a column that runs out of room scrolls inside its boxes. */
   body.mode-keep .col {
     position: fixed; top: 2.5vh; bottom: calc(var(--safe) + 1vh); width: 20vw; z-index: 2;
@@ -230,13 +230,17 @@
   .gi-bar { height: 5px; background: #3a3442; margin: 6px 6px 0; overflow: hidden; }
   .gi-bar div { height: 100%; background: var(--gold); }
 
-  /* Switching worlds */
-  .switch { z-index: 10; }
-  .switch-card { width: min(620px, 70vw); }
-  .switch-body { font-size: 15px; line-height: 1.6; color: #d8cfbb; margin: 12px 0 18px; }
-  .switch-body b { color: #fff3d6; }
-  .switch-go { align-self: flex-start; font-family: var(--pix); font-size: 16px; color: #fff3d6; background: #3a3442; border: 2px solid #7a7088; border-radius: 3px; padding: 8px 16px; cursor: pointer; }
-  .switch-go.armed { background: #8b1e2d; border-color: #ff8a8a; }
+  /* The map */
+  .map-card { width: min(980px, 84vw); }
+  .map-wrap { position: relative; margin-top: 8px; border: 2px solid #4a4452; border-radius: 3px; overflow: hidden; }
+  .map-wrap canvas { position: static; inset: auto; display: block; width: 100%; height: auto; image-rendering: pixelated; z-index: auto; pointer-events: none; }
+  .pin { position: absolute; transform: translate(-50%, 0); font-family: var(--pix); font-size: 15px; color: #2a1d14; background: #efe0b8;
+    border: 2px solid #6b4226; border-radius: 3px; padding: 4px 10px; cursor: pointer; white-space: nowrap; box-shadow: 0 3px 0 rgba(0,0,0,.35); }
+  .pin small { display: block; font-size: 11px; color: #6b4a2e; font-family: inherit; }
+  .pin.here { background: #ffe6a0; border-color: #b8892b; cursor: default; }
+  .pin.locked { background: #b9ab8c; border-color: #7d6f55; color: #5a4e3a; cursor: default; }
+  /* The Treehouse's panels are a forest green */
+  body.place-treehouse.mode-keep .panel, body.place-treehouse.mode-keep .hud { --muted: #a9a68f; --panel: rgba(20,26,20,.86); border-color: #44563f; }
 
   /* XP pops and banners */
   .xpfloat {
@@ -278,11 +282,11 @@
   </div>
 </div>
 
-<div class="gear switch" id="switch" hidden>
-  <div class="gear-card switch-card">
-    <div class="gear-head"><span id="switchTitle"></span></div>
-    <div class="switch-body" id="switchBody"></div>
-    <button class="switch-go" id="switchGo"></button>
+<div class="gear" id="map" hidden>
+  <div class="gear-card map-card">
+    <div class="gear-head"><span>🗺️ Map of the Realm</span><button id="mapClose">✕</button></div>
+    <div class="gear-hint" id="mapHint"></div>
+    <div class="map-wrap"><canvas id="mapCv" width="240" height="110"></canvas><div id="mapPins"></div></div>
   </div>
 </div>
 
@@ -309,6 +313,7 @@
       <button data-mode="normal">Normal</button>
       <button data-mode="keep">Keep 🏰</button>
       <button id="gearBtn" class="game">📜 Ledger</button>
+      <button id="mapBtn" class="game">🗺️ Map</button>
     </div>
   </div>
 
@@ -358,8 +363,35 @@ function trackOf(labels) {
   return "other";
 }
 
-// The settlement grows with lifetime XP
-const STAGES = [
+/* ================= Places =================
+   The Keep is always on the map. The Treehouse opens once the acorn planted at the Grand Castle has grown. */
+function placesOpen() { const p = readJson("places", null); return Array.isArray(p) && p.length ? p : ["keep"]; }
+function placeOpen(p) { return placesOpen().includes(p); }
+const PLACE = placeOpen(localStorage.getItem("place")) ? localStorage.getItem("place") : "keep";
+
+// Words that change with the place
+const TXT = PLACE === "treehouse" ? {
+  ledger: "📒 Logbook", ledgerHead: "📒 Treehouse Logbook", modeBtn: "Treehouse 🌳", whole: "🌳 Treehouse", done: "The treehouse is complete",
+  beacon: "lantern", Beacon: "Lantern", beaconIcon: "🏮", grows: "THE TREEHOUSE GROWS", growsSub: "Your treehouse is now a", feastIcon: "🏕️", feast: "SLEEPOVER!", newThing: "NEW ADDITION",
+  hint: "Earn XP to grow the treehouse. Finish every task due today under a label to earn a clear for that corner of the yard. Clear every label for a Perfect Day. Streaks count weekdays only: weekends never add to them or break them.",
+} : {
+  ledger: "📜 Ledger", ledgerHead: "📜 Ledger of the Keep", modeBtn: "Keep 🏰", whole: "🏰 Settlement", done: "The kingdom is complete",
+  beacon: "beacon", Beacon: "Beacon", beaconIcon: "🔥", grows: "THE KEEP GROWS", growsSub: "Your settlement is now a", feastIcon: "🍗", feast: "A FEAST!", newThing: "NEW BUILDING",
+  hint: "Earn XP to grow the settlement. Finish every task under a label in one day to earn a clear for that part of the castle. Clear every label for a Perfect Day. Streaks count weekdays only: weekends never add to them or break them.",
+};
+
+// Each place grows with its own lifetime XP
+const T_STAGES = [
+  { name: "Rope Swing",       icon: "🪢", xp: 0 },
+  { name: "Plank Lookout",    icon: "🪜", xp: 300 },
+  { name: "Lean-to",          icon: "⛺", xp: 800 },
+  { name: "Plank Hut",        icon: "🛖", xp: 1800 },
+  { name: "Crow's Nest",      icon: "🔭", xp: 3200 },
+  { name: "Two-Story House",  icon: "🏠", xp: 5500 },
+  { name: "Rope Bridge",      icon: "🌉", xp: 9000 },
+  { name: "Grand Treehouse",  icon: "🌳", xp: 14000 },
+];
+const K_STAGES = [
   { name: "Camp",          icon: "🏕️", xp: 0 },
   { name: "Wooden Hut",    icon: "🛖", xp: 300 },
   { name: "Homestead",     icon: "🏡", xp: 800 },
@@ -368,11 +400,12 @@ const STAGES = [
   { name: "Stone Keep",    icon: "🏯", xp: 5500 },
   { name: "Castle",        icon: "🏰", xp: 9000 },
   { name: "Grand Castle",  icon: "👑", xp: 14000 },
-].map(s => Object.assign(s, { xp: Math.round(s.xp * DAILY_GOAL / 100) }));
+];
+const STAGES = (PLACE === "treehouse" ? T_STAGES : K_STAGES).map(s => Object.assign({}, s, { xp: Math.round(s.xp * DAILY_GOAL / 100) }));
 function stageOf(xp) { let s = 0; STAGES.forEach((st, i) => { if (xp >= st.xp) s = i; }); return s; }
 
 // Buildings and gear. "at" counts days you cleared that label (or Perfect Days / best streak).
-const UNLOCKS = [
+const K_UNLOCKS = [
   { id: "lectern",     src: "school",   at: 2,  icon: "📖", name: "Scholar's lectern", desc: "Candlelit reading spot" },
   { id: "studyhut",    src: "school",   at: 5,  icon: "🛖", name: "Study hut",          desc: "A quiet place to learn" },
   { id: "library",     src: "school",   at: 10, icon: "🏛️", name: "Library",            desc: "Rose window glows at night" },
@@ -403,8 +436,41 @@ const UNLOCKS = [
   { id: "golden",      src: "streak",   at: 12, icon: "✨", name: "Golden armor",       desc: "Beacon lit 12 weekdays in a row" },
   { id: "royal",       src: "streak",   at: 20, icon: "👑", name: "Royal crest & cape", desc: "Beacon lit 20 weekdays in a row" },
 ];
+// Same knight, same armor: in the Treehouse, his armor comes from streaks of lit lanterns
+const T_UNLOCKS = [
+  { id: "bookcrate",   src: "school",   at: 2,  icon: "📚", name: "Crate of books",    desc: "Something to read up there" },
+  { id: "chalkboard",  src: "school",   at: 5,  icon: "📝", name: "Chalkboard",        desc: "Plans and sums in chalk" },
+  { id: "nook",        src: "school",   at: 10, icon: "📖", name: "Reading nook",      desc: "Its round window glows at night" },
+  { id: "telescope",   src: "school",   at: 18, icon: "🔭", name: "Telescope",         desc: "Up on the nook's roof" },
+  { id: "starlookout", src: "school",   at: 30, icon: "⭐", name: "Star lookout",      desc: "A tower with a twinkling star" },
+  { id: "sawhorse",    src: "work",     at: 2,  icon: "🪚", name: "Sawhorse",          desc: "Where the work begins" },
+  { id: "workbench",   src: "work",     at: 5,  icon: "🔨", name: "Workbench",         desc: "A pegboard of tools" },
+  { id: "shed",        src: "work",     at: 10, icon: "🧰", name: "Tool shed",         desc: "Everything in its place" },
+  { id: "pulley",      src: "work",     at: 18, icon: "⚙️", name: "Pulley lift",       desc: "Hauls buckets up to the deck" },
+  { id: "zipline",     src: "work",     at: 30, icon: "🧗", name: "Zip line",          desc: "Friends ride it down from the cabin" },
+  { id: "garden",      src: "personal", at: 2,  icon: "🌷", name: "Flower bed",        desc: "Blooms by the tree" },
+  { id: "hammock",     src: "personal", at: 4,  icon: "😴", name: "Hammock",           desc: "For lazy afternoons" },
+  { id: "cat",         src: "personal", at: 8,  icon: "🐈", name: "A cat",             desc: "Naps in the hammock at night" },
+  { id: "birdhouses",  src: "personal", at: 14, icon: "🐦", name: "Birdhouses",        desc: "Busy little neighbors" },
+  { id: "pond",        src: "personal", at: 22, icon: "🐟", name: "Pond",              desc: "Lily pads and a jumping fish" },
+  { id: "lemonade",    src: "other",    at: 2,  icon: "🍋", name: "Lemonade stand",    desc: "Fresh squeezed" },
+  { id: "mailbox",     src: "other",    at: 5,  icon: "📬", name: "Mailbox",           desc: "Flag up: you've got mail" },
+  { id: "trampoline",  src: "other",    at: 10, icon: "🤸", name: "Trampoline",        desc: "The ball never stops bouncing" },
+  { id: "picnic",      src: "other",    at: 18, icon: "🧺", name: "Picnic table",      desc: "Snacks for the crew" },
+  { id: "slide",       src: "other",    at: 30, icon: "🛝", name: "Slide",             desc: "The whole playground" },
+  { id: "bunting",     src: "perfect",  at: 1,  icon: "🎏", name: "Bunting",           desc: "Flags along the eaves" },
+  { id: "fairylights", src: "perfect",  at: 2,  icon: "💡", name: "Fairy lights",      desc: "Strung through the branches" },
+  { id: "fireflies",   src: "perfect",  at: 4,  icon: "✨", name: "Fireflies",         desc: "They come out after dark" },
+  { id: "bear",        src: "perfect",  at: 7,  icon: "🐻", name: "Carved bear",       desc: "Whittled from a stump" },
+  { id: "owl",         src: "perfect",  at: 12, icon: "🦉", name: "Owl friend",        desc: "Roosts on your highest roof" },
+  { id: "chainmail",   src: "streak",   at: 3,  icon: "⛓️", name: "Chainmail",          desc: "Lantern lit 3 weekdays in a row" },
+  { id: "plate",       src: "streak",   at: 6,  icon: "🛡️", name: "Plate armor",        desc: "Lantern lit 6 weekdays in a row" },
+  { id: "golden",      src: "streak",   at: 12, icon: "✨", name: "Golden armor",       desc: "Lantern lit 12 weekdays in a row" },
+  { id: "royal",       src: "streak",   at: 20, icon: "👑", name: "Royal crest & cape", desc: "Lantern lit 20 weekdays in a row" },
+];
+const UNLOCKS = PLACE === "treehouse" ? T_UNLOCKS : K_UNLOCKS;
 const SRC_LABEL = { school: "📜 School clears", work: "⚒️ Work clears", personal: "🏡 Personal clears",
-  other: "🏪 Everything-else clears", perfect: "🌟 Perfect Days", streak: "🔥 Best beacon streak (weekdays)" };
+  other: "🏪 Everything-else clears", perfect: "🌟 Perfect Days", streak: PLACE === "treehouse" ? "🏮 Best lantern streak (weekdays)" : "🔥 Best beacon streak (weekdays)" };
 
 /* ================= Todoist ================= */
 const API = "https://api.todoist.com/api/v1";
@@ -577,7 +643,6 @@ async function flushOutbox() {
 
 let loadSeq = 0;
 async function load() {
-  if (locked) return;
   const seq = ++loadSeq, v = view;   // a newer load (tab switch, refresh) makes this one stale
   if (!token()) {
     showMsg('Connect Todoist:<br>open <code>config.js</code> next to this page,<br>paste your API token, save, then refresh.<br><br>' +
@@ -639,7 +704,7 @@ async function syncCompleted() {
     for (const it of items) {
       const src = it.item_object || it;
       const due = (src.due && src.due.date) || "";
-      if (due && due.slice(0, 10) <= todayIso && !locked) G.hadToday[trackOf(src.labels || it.labels || [])] = true;
+      if (due && due.slice(0, 10) <= todayIso ) G.hadToday[trackOf(src.labels || it.labels || [])] = true;
       award(it.task_id || it.id, src.priority || it.priority || 1, src.labels || it.labels || [], null);
     }
   } catch (e) { /* completed-task history is optional; local completions still earn XP */ }
@@ -843,55 +908,50 @@ function buildBoxes() {
       '<div class="boxhead" id="head-' + k + '"></div>' +
       '<div class="listwrap"><div class="zone up">▲</div><div class="list" id="list-' + k + '"></div><div class="zone down">▼</div></div>' +
     "</div>";
-  // Left column: School over Personal. Right column: Work over Everything else.
+  // Left column: School over Everything else. Right column: Work over Personal (each sits over its spot in the village).
   document.getElementById("boxes").innerHTML =
-    '<div class="col left-col">' + box("school") + box("personal") + "</div>" +
-    '<div class="col right-col">' + box("work") + box("other") + "</div>";
+    '<div class="col left-col">' + box("school") + box("other") + "</div>" +
+    '<div class="col right-col">' + box("work") + box("personal") + "</div>";
   document.querySelectorAll("#boxes .listwrap").forEach(setupScroller);
 }
 buildBoxes();
 
 /* ================= Game: XP, beacon, streaks, clears, rewards ================= */
-/* ---------- One world at a time ----------
-   The Keep and Treehouse wallpapers share this computer's save, and a save belongs to one world.
-   Opening the other wallpaper offers to start over there: the world's progress is erased, but your
-   weekday streak and streak shields carry over, since they measure your habits, not the buildings. */
-const WORLD = "keep";
-const WORLDS = { keep: { name: "Keep", icon: "🏰" }, treehouse: { name: "Treehouse", icon: "🌳" } };
-/* Each world keeps its own save (the Keep's is the original "climb"), plus a marker naming the world
-   in charge. A page never writes the other world's save unless you erase it, so even if Lively shows
-   one page a stale copy of storage, the worst case is a late switch dialog, never lost progress. */
-const SAVE_KEY = { keep: "climb", treehouse: "climb_treehouse" }, OWNER_KEY = "world_owner";
-const OTHER = WORLD === "keep" ? "treehouse" : "keep";
-let locked = false;
-function hasProgress(save) { return !!save && (save.claimed || save.lifetime > 0 || (save.unlocked || []).length > 0); }   // claimed: started with the erase button
-// The world in charge: the marker, or for saves from before there were two worlds, whichever has progress
-function owner() { return localStorage.getItem(OWNER_KEY) || (hasProgress(readJson(SAVE_KEY.keep, null)) ? "keep" : null); }
-function otherOwns() { return owner() === OTHER && hasProgress(readJson(SAVE_KEY[OTHER], null)); }
-if (otherOwns()) locked = true;
+/* ---------- Places ----------
+   Each place on the map keeps its own buildings and XP (the Keep's save is the original "climb").
+   Your habits travel with you: the weekday streak, shields and today's progress move to wherever you go,
+   and the knight's armor is his, whichever place he's building. */
+const SAVE_KEY = { keep: "climb", treehouse: "climb_treehouse" };
+const PLACE_INFO = { keep: { name: "the Keep", icon: "🏰" }, treehouse: { name: "the Treehouse", icon: "🌳" } };
+const CARRY = ["day", "dayXp", "hit", "streak", "lastHit", "shields", "awarded", "doneByTrack", "cleared", "perfect", "hadToday"];
 let G = loadGame();
-G.world = WORLD;
-function loadGame(blank) {
+function loadGame() {
   const fresh = {
     lifetime: 0, day: todayKey(), dayXp: 0, hit: false, streak: 0, lastHit: null, awarded: [], shields: 0,
     doneByTrack: {}, cleared: {}, perfect: false, clears: { school: 0, work: 0, personal: 0, other: 0 },
-    perfectDays: 0, bestStreak: 0, unlocked: [], hadToday: {}, world: WORLD,
+    perfectDays: 0, bestStreak: 0, unlocked: [], hadToday: {}, world: PLACE,
   };
-  if (blank) return fresh;
   try {
-    const g = Object.assign(fresh, JSON.parse(localStorage.getItem(SAVE_KEY[WORLD]) || "{}"));
+    const g = Object.assign(fresh, JSON.parse(localStorage.getItem(SAVE_KEY[PLACE]) || "{}"));
     g.clears = Object.assign({ school: 0, work: 0, personal: 0, other: 0 }, g.clears);
     g.unlocked = (g.unlocked || []).filter(id => UNLOCKS.some(u => u.id === id));   // drop rewards from older versions
     g.hadToday = g.hadToday || {};
+    g.world = PLACE;
     return g;
   } catch (e) { return fresh; }
 }
-// Check before every write: if the other wallpaper owns the save (even one this page missed at startup), lock instead of overwriting it
-function saveGame() {
-  if (locked) return;
-  if (otherOwns()) { locked = true; showSwitch(); return; }
-  if (localStorage.getItem(OWNER_KEY) !== WORLD) localStorage.setItem(OWNER_KEY, WORLD);
-  localStorage.setItem(SAVE_KEY[WORLD], JSON.stringify(G));
+function saveGame() { localStorage.setItem(SAVE_KEY[PLACE], JSON.stringify(G)); }
+// Travel: bring today's progress and your streak along, then reopen the wallpaper in the new place
+function travelTo(p) {
+  if (p === PLACE || !placeOpen(p)) return;
+  saveGame();
+  const dest = readJson(SAVE_KEY[p], {}) || {};
+  for (const k of CARRY) dest[k] = G[k];
+  dest.bestStreak = Math.max(dest.bestStreak || 0, activeStreak());
+  dest.world = p;
+  localStorage.setItem(SAVE_KEY[p], JSON.stringify(dest));
+  localStorage.setItem("place", p);
+  location.reload();
 }
 // Streaks count weekdays only: Saturdays and Sundays never add to a streak or break it
 function parseKey(k) { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); }
@@ -945,11 +1005,32 @@ function addXp(gain) {
   }
   const after = stageOf(G.lifetime);
   if (after > before) events.push({ kind: "stage", stage: after });
+  events.push(...acornEvents(events.some(e => e.kind === "beacon")));
   return events;
 }
 
+/* ---------- The acorn: how the Treehouse is earned ----------
+   When the Keep becomes a Grand Castle, an acorn falls by the gate (the dragon brings it, if you have one)
+   and the knight plants it. Each weekday you light the beacon after that, the oak grows. Fully grown,
+   it puts the Treehouse on the map. */
+const ACORN_DAYS = 5;
+function openPlace(p) { const ps = placesOpen(); if (!ps.includes(p)) localStorage.setItem("places", JSON.stringify(ps.concat(p))); }
+function acornEvents(beaconLit) {
+  if (PLACE !== "keep") return [];
+  if (!G.acorn) {
+    if (stageOf(G.lifetime) < STAGES.length - 1) return [];
+    G.acorn = { at: todayKey(), grown: 0, last: null };
+    return [{ kind: "acorn" }];
+  }
+  const A = G.acorn, weekend = [0, 6].includes(new Date().getDay());
+  if (!beaconLit || weekend || A.grown >= ACORN_DAYS || A.at === todayKey() || A.last === todayKey()) return [];
+  A.grown++; A.last = todayKey();
+  if (A.grown < ACORN_DAYS) return [{ kind: "sprout", n: A.grown }];
+  openPlace("treehouse");
+  return [{ kind: "oak" }];
+}
+
 function award(id, pri, labels, at) {
-  if (locked) return 0;
   rollDay();
   id = String(id);
   if (G.awarded.includes(id)) return 0;
@@ -973,12 +1054,12 @@ function openByTrack() {
 
 // Remember which labels had something due today: only those can be cleared
 function noteToday() {
-  if (locked || !todayTasks) return;
+  if (!todayTasks) return;
   todayTasks.forEach(t => { if (!t.pending) G.hadToday[trackOf(t.labels)] = true; });
 }
 // Clearing every task under a label today earns a clear for that part of the castle
 function checkClears() {
-  if (!todayTasks || locked) return;
+  if (!todayTasks) return;
   rollDay();
   const open = openByTrack(), events = [];
   let withTasks = 0, allClear = true;
@@ -1025,14 +1106,14 @@ function updateHud() {
   document.getElementById("stName").textContent = st.icon + " " + st.name;
   document.getElementById("stStage").textContent = "Stage " + (s + 1) + " / " + STAGES.length + " · " + G.lifetime.toLocaleString() + " XP";
   document.getElementById("stFill").style.width = (nx ? (G.lifetime - st.xp) / (nx.xp - st.xp) * 100 : 100) + "%";
-  document.getElementById("stNext").textContent = nx ? "Next: " + nx.name + " in " + (nx.xp - G.lifetime).toLocaleString() + " XP" : "The kingdom is complete";
+  document.getElementById("stNext").textContent = nx ? "Next: " + nx.name + " in " + (nx.xp - G.lifetime).toLocaleString() + " XP" : acornNote() || TXT.done;
   const sk = activeStreak();
-  document.getElementById("streak").innerHTML = (sk ? "🔥 " + sk + "-weekday streak · <b>×" + multiplier().toFixed(1) + "</b>" : "Light the beacon to start a streak") + (G.shields ? " · 🛡" + G.shields : "");
+  document.getElementById("streak").innerHTML = (sk ? "🔥 " + sk + "-weekday streak · <b>×" + multiplier().toFixed(1) + "</b>" : "Light the " + TXT.beacon + " to start a streak") + (G.shields ? " · 🛡" + G.shields : "");
   const dayFill = document.getElementById("dayFill");
   dayFill.style.width = Math.min(100, G.dayXp / DAILY_GOAL * 100) + "%";
   dayFill.classList.toggle("full", G.hit);
   document.getElementById("dayXp").innerHTML = "<b>" + G.dayXp + "</b> / " + DAILY_GOAL + " XP today";
-  document.getElementById("dayNote").textContent = G.hit ? "🔥 Beacon lit" : (DAILY_GOAL - G.dayXp) + " XP to light the beacon";
+  document.getElementById("dayNote").textContent = G.hit ? TXT.beaconIcon + " " + TXT.Beacon + " lit" : (DAILY_GOAL - G.dayXp) + " XP to light the " + TXT.beacon;
   renderTracks();
   renderGear();
 }
@@ -1050,9 +1131,9 @@ function floatXp(gain, at) {
 // Ledger: settlement stages and every building / piece of gear
 function renderGear() {
   document.getElementById("gearCount").textContent = G.unlocked.length + " / " + UNLOCKS.length + " built";
-  document.getElementById("gearBtn").textContent = "📜 Ledger " + G.unlocked.length + "/" + UNLOCKS.length;
+  document.getElementById("gearBtn").textContent = TXT.ledger + " " + G.unlocked.length + "/" + UNLOCKS.length;
   const s = stageOf(G.lifetime);
-  let html = '<div class="gear-grid stages"><div class="gear-src">🏰 Settlement <span>' + G.lifetime.toLocaleString() + " XP</span></div>";
+  let html = '<div class="gear-grid stages"><div class="gear-src">' + TXT.whole + ' <span>' + G.lifetime.toLocaleString() + " XP</span></div>";
   html += STAGES.map((st, i) => {
     const got = i <= s, pct = Math.min(100, G.lifetime / Math.max(1, st.xp) * 100);
     return '<div class="gear-item' + (got ? " got" : "") + '"><div class="gi-icon">' + st.icon + '</div><div class="gi-name">' + st.name + "</div>" +
@@ -1084,53 +1165,6 @@ document.getElementById("gear").addEventListener("click", e => {
   if (e.target.id === "gear" || e.target.id === "gearClose") document.getElementById("gear").hidden = true;
 });
 
-function showSwitch() {
-  const old = readJson(SAVE_KEY[OTHER], {}) || {}, other = WORLDS[OTHER], me = WORLDS[WORLD];
-  const clears = Object.values(old.clears || {}).reduce((a, b) => a + b, 0);
-  const sk = old.streak || 0, sh = old.shields || 0;
-  document.getElementById("switchTitle").textContent = other.icon + " Your progress belongs to the " + other.name;
-  document.getElementById("switchBody").innerHTML =
-    "Starting the " + me.name + " here erases the " + other.name + "'s progress: <b>" + (old.lifetime || 0).toLocaleString() + " XP</b>, <b>" +
-    (old.unlocked || []).length + " rewards</b> and <b>" + clears + " clears</b>.<br>" +
-    "Your <b>" + sk + "-weekday streak</b>" + (sh ? " and <b>" + sh + " streak shield" + (sh === 1 ? "" : "s") + "</b>" : "") + " carry over, and today's finished tasks count again here.<br><br>" +
-    "To keep the " + other.name + ", switch Lively back to the " + other.name + " wallpaper.";
-  const btn = document.getElementById("switchGo");
-  btn.textContent = "Erase the " + other.name + " and start the " + me.name;
-  btn.classList.remove("armed");
-  document.getElementById("switch").hidden = false;
-}
-// Two clicks, so a stray click on the desktop can't erase anything
-let armTimer = 0;
-document.getElementById("switchGo").addEventListener("click", e => {
-  const btn = e.currentTarget;
-  if (!btn.classList.contains("armed")) {
-    btn.classList.add("armed"); btn.textContent = "Click again to erase it for good";
-    clearTimeout(armTimer); armTimer = setTimeout(showSwitch, 5000);
-    return;
-  }
-  clearTimeout(armTimer);
-  startHere();
-});
-function startHere() {
-  const old = readJson(SAVE_KEY[OTHER], {}) || {};
-  G = loadGame(true);
-  Object.assign(G, { world: WORLD, claimed: true, streak: old.streak || 0, lastHit: old.lastHit || null, shields: old.shields || 0 });
-  G.bestStreak = activeStreak();   // gear for the streak you're on comes back with the next beacon
-  locked = false;
-  localStorage.removeItem(SAVE_KEY[OTHER]);   // the player chose to erase the other world
-  localStorage.setItem(OWNER_KEY, WORLD);
-  saveGame();
-  document.getElementById("switch").hidden = true;
-  knight.jobs = []; knight.carry = null;
-  pushWorld(); WS.siteShown = WS.siteTarget; WS.prevStage = WS.stage; WS.prevShown = WS.siteShown;
-  updateHud(); updateSummary();
-  load();
-}
-// The other wallpaper took the save over (two screens, or it was switched while this one kept running)
-addEventListener("storage", e => {
-  if ([OWNER_KEY, SAVE_KEY.keep, SAVE_KEY.treehouse].includes(e.key) && !locked && otherOwns()) { locked = true; showSwitch(); }
-});
-
 // Big moments play one at a time so banners never overlap
 const evQueue = [];
 let evBusy = false;
@@ -1150,13 +1184,19 @@ function gameEvent(ev) {
   const b = document.createElement("div");
   b.className = "banner";
   let icon = "", title = "", sub = "";
-  if (ev.kind === "beacon") { icon = "🔥"; title = "BEACON LIT"; sub = "Daily goal reached" + (ev.weekend ? " · weekends don't count toward your streak" : ev.streak > 1 ? " · " + ev.streak + "-weekday streak" : ""); }
-  else if (ev.kind === "stage") { icon = STAGES[ev.stage].icon; title = "THE KEEP GROWS"; sub = "Your settlement is now a <b>" + STAGES[ev.stage].name + "</b>"; }
+  if (ev.kind === "beacon") { icon = TXT.beaconIcon; title = TXT.Beacon.toUpperCase() + " LIT"; sub = "Daily goal reached" + (ev.weekend ? " · weekends don't count toward your streak" : ev.streak > 1 ? " · " + ev.streak + "-weekday streak" : ""); }
+  else if (ev.kind === "stage") { icon = STAGES[ev.stage].icon; title = TXT.grows; sub = TXT.growsSub + " <b>" + STAGES[ev.stage].name + "</b>"; }
   else if (ev.kind === "clear") { const T = TRACKS[ev.track]; icon = T.icon; title = T.name.toUpperCase() + " CLEARED"; sub = "+" + ev.bonus + " XP" + (ev.shield ? " · 🛡 Streak shield earned" : ""); }
-  else if (ev.kind === "perfect") { icon = "🍗"; title = "A FEAST!"; sub = "Every label cleared · +" + PERFECT_BONUS + " XP · Perfect Day #" + ev.days; }
+  else if (ev.kind === "perfect") { icon = TXT.feastIcon; title = TXT.feast; sub = "Every label cleared · +" + PERFECT_BONUS + " XP · Perfect Day #" + ev.days; }
+  else if (ev.kind === "acorn") {
+    icon = "🌰"; title = "AN ACORN FALLS";
+    sub = (WS.unlocked.has("dragon") ? "Your dragon brings an acorn from far away" : "An acorn drops from the sky by the gate") + " · Light the beacon on " + ACORN_DAYS + " weekdays to grow it";
+  }
+  else if (ev.kind === "sprout") { icon = "🌱"; title = "THE OAK GROWS"; sub = "Beacon " + ev.n + " of " + ACORN_DAYS; }
+  else if (ev.kind === "oak") { icon = "🗺️"; title = "A NEW PLACE"; sub = "The oak is grown · <b>The Treehouse</b> is on your map"; }
   else if (ev.kind === "unlock") {
     icon = ev.item.icon;
-    title = ["chainmail", "plate", "golden", "royal"].includes(ev.item.id) ? "ARMOR EARNED" : "NEW BUILDING";
+    title = ["chainmail", "plate", "golden", "royal"].includes(ev.item.id) ? "ARMOR EARNED" : TXT.newThing;
     sub = "<b>" + esc(ev.item.name) + "</b> · " + esc(ev.item.desc);
   }
   b.innerHTML = '<div class="icon-big">' + icon + '</div><div class="big">' + title + '</div><div class="sub">' + sub + "</div>";
@@ -1164,6 +1204,68 @@ function gameEvent(ev) {
   setTimeout(() => b.remove(), 4600);
   worldCelebrate(ev);
 }
+
+function acornNote() {
+  if (PLACE !== "keep" || !G.acorn) return "";
+  return G.acorn.grown >= ACORN_DAYS ? "🗺️ The Treehouse is on your map" : "🌰 The oak: " + G.acorn.grown + " / " + ACORN_DAYS + " beacons";
+}
+
+/* ================= The map ================= */
+// Places as they're found. Future stops are fogged until the story reaches them.
+const MAP_PLACES = [
+  { id: "keep",      name: "The Keep",      x: 22, y: 50 },
+  { id: "treehouse", name: "The Treehouse", x: 52, y: 30 },
+  { id: "fog1",      name: "???",           x: 80, y: 16, fog: true },
+  { id: "fog2",      name: "???",           x: 82, y: 66, fog: true },
+];
+function drawMap() {
+  const cv = document.getElementById("mapCv"), m = cv.getContext("2d"), W = cv.width, H = cv.height;
+  const P = (x, y, w, h, c) => { m.fillStyle = c; m.fillRect(x, y, w, h); };
+  P(0, 0, W, H, "#d9c596");
+  for (let i = 0; i < 260; i++) P((i * 97) % W, (i * 53 + (i >> 3)) % H, 1, 1, i % 3 ? "#cdb784" : "#e4d3a8");   // parchment grain
+  for (let x = 0; x < W; x++) { const y = Math.round(78 + Math.sin(x / 14) * 5 + x / 12); P(x, y, 1, 3, "#7ea6b8"); P(x, y, 1, 1, "#a7c8d6"); }   // river
+  for (const [x, y] of [[150, 22], [162, 18], [176, 24], [200, 14], [214, 20]]) { for (let i = 0; i < 8; i++) P(x - i, y + i, 1 + i * 2, 1, i < 2 ? "#efe6d2" : "#9a8a6a"); }   // mountains
+  const forest = [[96, 40], [104, 36], [112, 42], [120, 34], [128, 40], [116, 46], [136, 44]];
+  for (const [x, y] of forest) { P(x - 3, y - 4, 7, 4, "#5f7d42"); P(x - 2, y - 6, 5, 2, "#6f8f4f"); P(x, y, 1, 2, "#6b4a2e"); }
+  // the paths between places
+  const pts = MAP_PLACES.map(p => [Math.round(p.x / 100 * W), Math.round(p.y / 100 * H)]);
+  const path = (a, b) => { const n = 40; for (let i = 0; i <= n; i += 2) { const f = i / n; P(Math.round(a[0] + (b[0] - a[0]) * f), Math.round(a[1] + (b[1] - a[1]) * f + Math.sin(f * Math.PI) * 4), 1, 1, "#7a5a36"); } };
+  path(pts[0], pts[1]); path(pts[1], pts[2]); path(pts[0], pts[3]);
+  // the Keep: a little castle
+  const [kx, ky] = pts[0];
+  P(kx - 8, ky - 6, 16, 8, "#8f8a82"); P(kx - 3, ky - 12, 6, 6, "#8f8a82"); for (let x = kx - 8; x < kx + 8; x += 3) P(x, ky - 7, 2, 1, "#8f8a82");
+  P(kx - 1, ky - 2, 2, 4, "#3b2716"); P(kx, ky - 17, 1, 5, "#4a3222"); P(kx + 1, ky - 17, 4, 2, "#c0392b");
+  // the Treehouse: the great oak (only drawn once you've found it)
+  const [tx, ty] = pts[1];
+  if (placeOpen("treehouse")) { P(tx - 1, ty - 4, 3, 10, "#6b4a2e"); P(tx - 7, ty - 12, 15, 8, "#3d7334"); P(tx - 5, ty - 15, 11, 3, "#4f8a3e"); P(tx - 5, ty - 6, 6, 3, "#a0703f"); }
+  else { P(tx - 1, ty, 2, 2, "#8a5a2a"); }
+  // fog over places not yet reached
+  for (const p of MAP_PLACES) {
+    if (!p.fog && placeOpen(p.id)) continue;
+    const [fx, fy] = [Math.round(p.x / 100 * W), Math.round(p.y / 100 * H)];
+    for (let i = 0; i < 14; i++) P(fx - 14 + (i * 7) % 28, fy - 8 + (i * 5) % 14, 9, 4, "rgba(240,234,220,.75)");
+  }
+}
+function renderMap() {
+  drawMap();
+  const pins = document.getElementById("mapPins"), A = readJson(SAVE_KEY.keep, {}) || {};
+  const acorn = A.acorn ? Math.min(A.acorn.grown, ACORN_DAYS) + " / " + ACORN_DAYS + " beacons" : "Finish the Keep";
+  pins.innerHTML = MAP_PLACES.map(p => {
+    const open = !p.fog && placeOpen(p.id), here = p.id === PLACE;
+    const note = here ? "You are here" : open ? "Travel" : p.id === "treehouse" ? "🌰 " + acorn : "Not yet charted";
+    return '<button class="pin' + (here ? " here" : open ? "" : " locked") + '" data-place="' + p.id + '" style="left:' + p.x + "%;top:calc(" + p.y + '% + 14px)">' +
+      (open ? p.name : p.id === "treehouse" ? "The Oak" : "???") + "<small>" + note + "</small></button>";
+  }).join("");
+  document.getElementById("mapHint").textContent = placesOpen().length > 1
+    ? "Travel between places any time. Each keeps its own buildings; your streak and today's progress come with you."
+    : "Finish the Keep to find what's beyond it.";
+}
+document.getElementById("mapBtn").addEventListener("click", () => { renderMap(); document.getElementById("map").hidden = false; });
+document.getElementById("map").addEventListener("click", e => {
+  if (e.target.id === "map" || e.target.id === "mapClose") { document.getElementById("map").hidden = true; return; }
+  const pin = e.target.closest(".pin");
+  if (pin && !pin.classList.contains("locked") && !pin.classList.contains("here")) travelTo(pin.dataset.place);
+});
 
 /* ================= Clock ================= */
 function tick() {
@@ -1410,10 +1512,11 @@ function spr(rows, x, y, pal, flip) {
     g.fillStyle = pal[ch]; g.fillRect(Math.round(flip ? x + w - 1 - c : x + c), Math.round(y + r), 1, 1);
   }
 }
-function armorTier() { const U = WS.unlocked; return U.has("golden") ? 3 : U.has("plate") ? 2 : U.has("chainmail") ? 1 : 0; }
+const ARMOR_ELSEWHERE = new Set(Object.values(SAVE_KEY).filter(k => k !== SAVE_KEY[PLACE]).flatMap(k => (readJson(k, {}) || {}).unlocked || []));
+function armorTier() { const U = new Set([...WS.unlocked, ...ARMOR_ELSEWHERE]); return U.has("golden") ? 3 : U.has("plate") ? 2 : U.has("chainmail") ? 1 : 0; }
 function knightPal(stoneStatue) {
   if (stoneStatue) return { a: "#9a958c", A: "#7b766e", h: "#a8a399", v: "#5a5650", p: "#8e8a83", c: "#857f77", S: "#8e8a83", l: "#7b766e", b: "#6d6a64", w: "#9a958c", t: "#7b766e" };
-  const royal = WS.unlocked.has("royal"), t = armorTier();
+  const royal = WS.unlocked.has("royal") || ARMOR_ELSEWHERE.has("royal"), t = armorTier();
   return Object.assign({}, ARMOR[t], { p: royal ? "#ffd24a" : "#c0392b", c: royal ? "#5b2a96" : "#8b1e2d", S: t >= 3 ? "#b8892b" : "#2e5aa8", l: "#3f4450", b: "#2a1d14", w: "#aab3bd", t: "#6b4226" });
 }
 
@@ -1422,7 +1525,7 @@ const CX = 240;
 const SITES = { other: 130, school: 170, core: 240, work: 312, personal: 352 };   // centre of each label's district
 function tierOf(k) { return UNLOCKS.filter(u => u.src === k && WS.unlocked.has(u.id)).length; }
 
-function drawCore(st) {
+function K_drawCore(st) {
   const cx = CX, b = GY;
   let beacon = null, perch = { x: cx, y: b - 16 }, wallTop = b - 14;
   if (st === 0) { // tent
@@ -1523,7 +1626,7 @@ function drawCore(st) {
   }
 }
 
-function drawPersonal(x, t) {
+function K_drawPersonal(x, t) {
   const b = GY;
   if (t >= 3) { wood(x + 1, b - 12, 18, 12); roof(x + 10, b - 13, 11, 5, "#8a5a34", "#6b4226"); R(x + 4, b - 9, 8, 9, "#2a1c12"); R(x + 13, b - 8, 4, 3, "#c9a04f"); }
   if (t >= 5) {
@@ -1549,7 +1652,7 @@ function drawPersonal(x, t) {
   }
 }
 
-function drawSchool(x, t) {
+function K_drawSchool(x, t) {
   const b = GY;
   if (t >= 5) {
     stone(x + 29, b - 50, 9, 50, "#8a8496", "#6a6576", "#a39db0"); roof(x + 33, b - 51, 6, 17, "#6a3fa0", "#4e2c78");
@@ -1580,7 +1683,7 @@ function drawSchool(x, t) {
   }
 }
 
-function drawWork(x, t) {
+function K_drawWork(x, t) {
   const b = GY;
   if (t >= 5) {
     stone(x + 18, b - 20, 20, 20, "#8a857d", "#6a665f", "#a19c93"); roof(x + 28, b - 21, 11, 7, "#8b1e2d", "#6a1622");
@@ -1608,7 +1711,7 @@ function stall(x, b, c1, c2) {
   for (let i = 0; i < 16; i += 2) R(x + i, b - 13, 2, 3, (i / 2) % 2 ? c2 : c1);
   R(x + 3, b - 7, 2, 2, "#d23a3a"); R(x + 6, b - 7, 2, 2, "#e0b04a"); R(x + 10, b - 7, 2, 2, "#4f8f3e");
 }
-function drawOther(x, t) {
+function K_drawOther(x, t) {
   const b = GY;
   if (t >= 5) {
     R(x - 2, b + 1, 42, 2, "#7d766b");
@@ -1629,12 +1732,306 @@ function drawOther(x, t) {
   }
 }
 
+
+/* ================= The Treehouse (a second place, unlocked by the acorn) ================= */
+const OWL = ["..o....o..", "..oooooo..", ".oWWooWWo.", ".oWeooeWo.", ".oooBBooo.", ".oLLLLLLo.", ".oLLLLLLo.", "..oLLLLo..", "...y..y..."];
+const OWL_BLINK = ["..o....o..", "..oooooo..", ".oooooooo.", ".oeeooeeo.", ".oooBBooo.", ".oLLLLLLo.", ".oLLLLLLo.", "..oLLLLo..", "...y..y..."];
+const OWL_FLY = ["....o..o....", "....oooo....", "o..oWeeWo..o", "oooooBBooooo", ".oooLLLLooo.", "..o.LLLL.o..", "....oLLo....", "............"];
+const OWL_FLAP = ["o...o..o...o", "oo..oooo..oo", ".ooeWooWeoo.", "..ooooBooo..", "....LLLL....", "....LLLL....", "....oLLo....", "............"];
+const CAT = ["c.c.....", "ccc.....", "cec....t", "ccccccct", ".cccccc.", ".c.c.c.c"];
+const CAT_NAP = ["........", "........", "c.c.....", "ccc..ttt", "cccccct.", "cccccc.."];
+const BEAR = ["..b..b..", ".bbbbbb.", ".bebbeb.", ".bbnnbb.", "..bbbb..", ".bbbbbb.", "bbbbbbbb", ".bbbbbb.", ".bb..bb."];
+function leafBlob(cx, cy, r) {
+  disc(g, cx, cy + 1, r, "#24461f"); disc(g, cx, cy, r, "#2f5a2a"); disc(g, cx - 2, cy - 2, r - 3, "#3d7334");
+  if (r > 9) disc(g, cx - 4, cy - 5, r - 9, "#4f8a3e");
+}
+function drawTree() {
+  const cx = CX, b = GY;
+  for (const [dx, dy, r] of [[-12, -118, 14], [14, -116, 14], [-26, -94, 17], [27, -96, 18], [0, -104, 24], [-44, -84, 11], [44, -86, 11]]) leafBlob(cx + dx, b + dy, r);
+  // trunk, bark and roots
+  R(cx - 7, b - 100, 13, 100, "#6b4a2e"); R(cx - 7, b - 100, 2, 100, "#80593a"); R(cx + 4, b - 100, 2, 100, "#553a22");
+  for (let y = b - 96; y < b - 3; y += 7) { R(cx - 3, y, 1, 4, "#553a22"); R(cx + 1, y + 3, 1, 3, "#553a22"); }
+  R(cx - 1, b - 31, 3, 3, "#3a2616"); R(cx - 1, b - 31, 3, 1, "#553a22");
+  R(cx - 10, b - 4, 3, 4, "#6b4a2e"); R(cx + 6, b - 4, 3, 4, "#553a22"); R(cx - 13, b - 2, 3, 2, "#6b4a2e"); R(cx + 9, b - 2, 3, 2, "#553a22");
+  // two big branches: the left one holds the house, the right one the lookout
+  for (let i = 0; i < 40; i++) { const y = b - 44 - (i >> 3); R(cx - 8 - i, y, 1, i < 30 ? 4 : 3, "#6b4a2e"); R(cx - 8 - i, y, 1, 1, "#80593a"); }
+  for (let i = 0; i < 38; i++) { const y = b - 63 - (i >> 3); R(cx + 6 + i, y, 1, i < 28 ? 4 : 3, "#6b4a2e"); R(cx + 6 + i, y, 1, 1, "#80593a"); }
+  leafBlob(cx - 50, b - 54, 7); leafBlob(cx + 47, b - 75, 7);
+}
+function deck(x, y, w) {
+  R(x, y, w, 3, "#8a5a34"); R(x, y, w, 1, "#b07a48"); R(x, y + 3, w, 1, "#5b3a20");
+  for (let xx = x + 5; xx < x + w; xx += 6) R(xx, y + 1, 1, 2, "#6b4226");
+}
+function rail(x, y, w) { R(x, y - 5, w, 1, "#a0703f"); for (let xx = x; xx < x + w; xx += 4) R(xx, y - 5, 1, 5, "#7a4e2c"); R(x + w - 1, y - 5, 1, 5, "#7a4e2c"); }
+function brace(x0, y0, x1, y1) { const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)); for (let i = 0; i <= n; i++) R(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, 2, 1, "#6b4226"); }
+function swing(x, top) {
+  const sw = ghostMode ? 0 : Math.round(Math.sin(wt * 1.6) * 2), bot = GY - 9;
+  R(x, top, 1, bot - top - 10, "#d8c79a"); R(x + sw, bot - 10, 1, 4, "#d8c79a");
+  const tx = x + sw - 3;
+  R(tx, bot - 6, 7, 1, "#262626"); R(tx, bot - 1, 7, 1, "#262626"); R(tx - 1, bot - 5, 1, 4, "#262626"); R(tx + 7, bot - 5, 1, 4, "#262626");
+  R(tx, bot - 6, 7, 1, "#3a3a3a");
+}
+function ropeLadder(x, top) { R(x, top, 1, GY - top, "#c9b27a"); R(x + 4, top, 1, GY - top, "#c9b27a"); for (let y = top + 3; y < GY; y += 4) R(x, y, 5, 1, "#a0703f"); }
+// The daily lantern (the beacon): dim until today's goal is reached
+function lantern(x, y) {
+  R(x, y - 9, 1, 2, "#3a3f48");
+  R(x - 2, y - 7, 5, 1, "#3a3f48"); R(x - 2, y - 1, 5, 1, "#3a3f48"); R(x - 2, y - 6, 1, 5, "#3a3f48"); R(x + 2, y - 6, 1, 5, "#3a3f48");
+  if (WS.beacon && !ghostMode) { light(x - 1, y - 6, 3, 5, "#ffcf73", 26); light(x, y - 5, 1, 2, "#fff2c4", 0); }
+  else R(x - 1, y - 6, 3, 5, "#5a5040");
+  if (!ghostMode) WS.beaconPos = { x, y: y - 6 };
+}
+function bunting(x0, x1, y) {
+  const cs = ["#c0392b", "#f1c40f", "#2e86c1", "#27ae60", "#8e44ad"];
+  R(x0, y, x1 - x0, 1, "#d8c79a");
+  for (let x = x0 + 1, i = 0; x < x1 - 2; x += 4, i++) { R(x, y + 1, 3, 1, cs[i % 5]); R(x + 1, y + 2, 1, 1, cs[i % 5]); }
+}
+function flagOn(x, y, c) {
+  R(x, y - 8, 1, 8, "#d8d0bc");
+  const wv = ghostMode ? 0 : Math.sin(wt * 3 + x) > 0 ? 1 : 0;
+  R(x + 1, y - 8, 5, 1, c); R(x + 1, y - 7, 4 + wv, 1, c); R(x + 1, y - 6, 3, 1, c); R(x + 1, y - 5, 1 + wv, 1, c);
+}
+
+function T_drawCore(st) {
+  const cx = CX, b = GY;
+  let perch = { x: cx + 44, y: b - 70 }, eave = null;
+  drawTree();
+  swing(cx - 34, st >= 1 ? b - 44 : b - 46);
+  if (st <= 2) for (let y = b - 7; y > b - 44; y -= 6) { R(cx - 5, y, 9, 2, "#a0703f"); R(cx - 5, y, 9, 1, "#c08a58"); R(cx - 4, y + 1, 1, 1, "#3a3f48"); R(cx + 2, y + 1, 1, 1, "#3a3f48"); }
+  if (st === 0) { R(cx + 20, b - 2, 11, 2, "#c0504a"); R(cx + 20, b - 2, 11, 1, "#d8746a"); for (let x = cx + 21; x < cx + 31; x += 3) R(x, b - 1, 1, 1, "#efe6d2"); }
+  if (st >= 1) {                       // the first plank platform, braced to the trunk
+    deck(cx - 46, b - 47, 54);
+    brace(cx - 8, b - 26, cx - 32, b - 44); brace(cx - 8, b - 30, cx - 18, b - 44);
+    perch = { x: cx - 44, y: b - 53 };
+  }
+  if (st === 1 || st === 2) { rail(cx - 46, b - 47, 30); R(cx - 40, b - 54, 8, 2, "#c0504a"); }
+  if (st === 2) {                      // tarp lean-to
+    for (let i = 0; i < 36; i++) { const y = b - 68 + Math.round(i * 11 / 36); R(cx - 8 - i, y, 1, 2, "#3f6fa0"); R(cx - 8 - i, y, 1, 1, "#5b8fd0"); }
+    R(cx - 44, b - 58, 1, 11, "#5b3a20"); R(cx - 30, b - 51, 5, 4, "#9c6b40"); R(cx - 30, b - 51, 5, 1, "#b07a48");
+    perch = { x: cx - 26, y: b - 66 };
+  }
+  if (st >= 3) ropeLadder(cx - 52, b - 44);
+  if (st === 3 || st === 4) {          // one-room plank hut
+    wood(cx - 42, b - 64, 32, 17); roof(cx - 26, b - 65, 19, 8, "#b5652b", "#8a4a22");
+    R(cx - 34, b - 59, 5, 12, "#3b2716"); R(cx - 30, b - 53, 1, 1, "#e0b04a"); win(cx - 21, b - 59, 3, 3);
+    eave = { x0: cx - 44, x1: cx - 8, y: b - 64 };
+    perch = { x: cx - 26, y: b - 73 };
+  }
+  if (st === 3) lantern(cx - 4, b - 54);
+  if (st === 4 || st === 5) {          // crow's nest on the high branch
+    deck(cx + 6, b - 66, 32);
+    R(cx + 15, b - 76, 13, 10, "#7a4e2c"); R(cx + 15, b - 74, 13, 1, "#4a3222"); R(cx + 15, b - 69, 13, 1, "#4a3222"); R(cx + 14, b - 77, 15, 1, "#a0703f");
+    flagOn(cx + 27, b - 77, "#c0392b");
+    lantern(cx + 18, b - 77);
+    perch = { x: cx + 33, y: b - 67 };   // on the lookout deck
+  }
+  if (st >= 5) {                       // two-story house with a stovepipe and a pulley bucket
+    wood(cx - 46, b - 75, 38, 28); R(cx - 46, b - 61, 38, 1, "#5b3a20");
+    roof(cx - 27, b - 76, 22, 9, "#b5652b", "#8a4a22");
+    R(cx - 38, b - 59, 5, 12, "#3b2716"); R(cx - 34, b - 53, 1, 1, "#e0b04a");
+    win(cx - 26, b - 57, 3, 3); win(cx - 16, b - 57, 3, 3); win(cx - 40, b - 71, 3, 3); win(cx - 30, b - 71, 3, 3); win(cx - 18, b - 71, 3, 3);
+    R(cx - 15, b - 88, 2, 9, "#4a4f5a"); R(cx - 16, b - 89, 4, 1, "#5a606b"); smokeAt(cx - 14, b - 90);
+    R(cx - 56, b - 72, 11, 1, "#6b4226"); R(cx - 55, b - 73, 2, 2, "#8a8f98");
+    const by = ghostMode ? 26 : 22 + Math.round((Math.sin(wt * .4) + 1) * 12);
+    R(cx - 55, b - 71, 1, by, "#d8c79a"); R(cx - 57, b - 71 + by, 5, 4, "#8a8f98"); R(cx - 57, b - 71 + by, 5, 1, "#b8c2cc");
+    eave = { x0: cx - 48, x1: cx - 6, y: b - 75 };
+    perch = { x: cx - 52, y: b - 73 };   // on the pulley beam (the roof is behind the task panel)
+  }
+  if (st >= 6) {                       // a cabin on the high branch, and a rope bridge across the trunk
+    deck(cx + 4, b - 62, 40);
+    wood(cx + 12, b - 77, 26, 15); roof(cx + 25, b - 78, 15, 7, "#3f7a4a", "#2f5a35");
+    R(cx + 15, b - 73, 5, 11, "#3b2716"); win(cx + 26, b - 73, 3, 3);
+    rail(cx + 38, b - 62, 6);
+    for (let x = cx - 8; x <= cx + 6; x++) { const f = (x - cx + 8) / 14, y = Math.round(b - 50 - 12 * f + Math.sin(f * Math.PI) * 3); R(x, y, 1, 2, "#a0703f"); R(x, y - 5, 1, 1, "#d8c79a"); if ((x & 3) === 0) R(x, y - 5, 1, 5, "#c9b27a"); }
+    lantern(cx + 42, b - 68);
+    perch = { x: cx + 41, y: b - 67 };   // on the cabin's porch rail
+  }
+  if (st >= 7) {                       // the grand treehouse: a balcony, flags, a fire-pole slide and lit porch posts
+    rail(cx - 46, b - 61, 40);
+    flagOn(cx - 27, b - 85, "#8e44ad"); flagOn(cx + 25, b - 85, "#2e86c1");
+    for (let y = b - 59; y < b; y++) { const f = (y - b + 59) / 59, x = Math.round(cx + 44 + 12 * f * f); R(x, y, 3, 1, "#f1c40f"); R(x, y, 1, 1, "#c79a0a"); }
+    R(cx + 54, b - 1, 6, 1, "#c79a0a");
+    for (const x of [cx - 47, cx - 7]) { R(x, b - 66, 1, 2, "#3a3f48"); light(x, b - 68, 1, 2, "#ffcf73", 8); }
+  }
+  if (st <= 2) {                       // campfire is the lantern early on
+    R(cx + 11, b - 1, 7, 1, "#5b3a20"); R(cx + 10, b - 1, 1, 1, "#777"); R(cx + 18, b - 1, 1, 1, "#777");
+    flame(cx + 14, b - 1, WS.beacon ? 2 : 1, WS.beacon ? 24 : 12);
+    if (!ghostMode) WS.beaconPos = { x: cx + 14, y: b - 4 };
+  }
+  if (!ghostMode) WS.perch = perch;
+  if (WS.unlocked.has("bunting")) {
+    if (eave) bunting(eave.x0, eave.x1, eave.y + 2);
+    else if (st >= 1) bunting(cx - 46, cx - 8, b - 55);
+    else bunting(cx - 40, cx - 8, b - 46);
+  }
+}
+
+// Everything else: lemonade stand, mailbox, trampoline, picnic table, slide
+function T_drawOther(x, t) {
+  const b = GY;
+  if (t >= 5) {                        // ladder and slide, left of the stand
+    R(x - 30, b - 18, 1, 18, "#8a8f98"); R(x - 26, b - 18, 1, 18, "#8a8f98"); for (let y = b - 16; y < b; y += 4) R(x - 30, y, 5, 1, "#8a8f98");
+    R(x - 30, b - 19, 6, 1, "#c0392b");
+    for (let i = 0; i < 16; i++) { const y = b - 18 + Math.round(i * 17 / 16 - Math.sin(i / 16 * Math.PI) * 2); R(x - 24 + i, y, 1, 2, "#e74c3c"); R(x - 24 + i, y, 1, 1, "#ff7a6a"); }
+  }
+  if (t >= 4) {                        // picnic table
+    R(x - 16, b - 7, 14, 2, "#a0703f"); R(x - 16, b - 7, 14, 1, "#c08a58"); R(x - 15, b - 5, 1, 5, "#6b4226"); R(x - 4, b - 5, 1, 5, "#6b4226");
+    R(x - 18, b - 3, 18, 1, "#8a5a34");
+    R(x - 13, b - 8, 3, 1, "#efe6d2"); R(x - 8, b - 9, 2, 2, "#e0b04a");
+  }
+  if (t >= 1) {                        // lemonade stand
+    R(x + 2, b - 13, 1, 13, "#5b3a20"); R(x + 15, b - 13, 1, 13, "#5b3a20");
+    R(x + 1, b - 6, 16, 6, "#f3e0a8"); R(x + 1, b - 6, 16, 1, "#fff3c0"); R(x + 4, b - 4, 10, 2, "#e0b04a");
+    for (let i = 0; i < 16; i += 2) R(x + 1 + i, b - 15, 2, 3, (i / 2) % 2 ? "#fff3c0" : "#f1c40f");
+    R(x + 4, b - 9, 3, 3, "#f9e79f"); R(x + 4, b - 9, 3, 1, "#ffffff"); R(x + 9, b - 8, 2, 2, "#f1c40f"); R(x + 12, b - 8, 2, 2, "#f1c40f");
+  }
+  if (t >= 2) {                        // mailbox
+    R(x + 21, b - 8, 1, 8, "#5b3a20"); R(x + 19, b - 12, 6, 4, "#2e5aa8"); R(x + 19, b - 12, 6, 1, "#4a7ac8"); R(x + 25, b - 13, 1, 3, "#c0392b");
+  }
+  if (t >= 3) {                        // trampoline with a bouncing ball
+    R(x + 27, b - 6, 13, 1, "#2a2a2a"); R(x + 28, b - 5, 11, 1, "#3a3f48"); R(x + 28, b - 5, 1, 5, "#4a4f5a"); R(x + 38, b - 5, 1, 5, "#4a4f5a");
+    const off = ghostMode ? 3 : Math.round(Math.abs(Math.sin(wt * 3)) * 9);
+    R(x + 32, b - 9 - off, 3, 3, "#e74c3c"); R(x + 32, b - 9 - off, 1, 1, "#ff9a8a");
+  }
+}
+
+// School: book crate, chalkboard, reading nook, telescope, star lookout
+function T_drawSchool(x, t) {
+  const b = GY;
+  if (t >= 5) {                        // star lookout tower
+    R(x + 30, b - 46, 1, 46, "#7a4e2c"); R(x + 37, b - 46, 1, 46, "#7a4e2c");
+    for (let y = b - 42; y < b; y += 5) R(x + 30, y, 8, 1, "#a0703f");
+    deck(x + 28, b - 49, 12); R(x + 33, b - 58, 1, 9, "#5b3a20");
+    const tw = ghostMode ? 0 : Math.sin(wt * 2.5) > .6 ? 1 : 0, sc = "#ffe066";
+    if (isNight()) { light(x + 32, b - 61, 3, 1, sc, 9); light(x + 33, b - 62, 1, 3, sc, 0); if (tw) light(x + 31, b - 61, 5, 1, "#fff6c0", 0); }
+    else { R(x + 32, b - 61, 3, 1, sc); R(x + 33, b - 62, 1, 3, sc); }
+  } else if (t >= 2) {                 // chalkboard on an easel
+    R(x + 30, b - 8, 1, 8, "#6b4226"); R(x + 36, b - 8, 1, 8, "#6b4226");
+    R(x + 29, b - 16, 9, 8, "#8a5a34"); R(x + 30, b - 15, 7, 6, "#2f3b2f");
+    R(x + 31, b - 14, 1, 3, "#e8efe8"); R(x + 33, b - 13, 1, 1, "#e8efe8"); R(x + 35, b - 14, 1, 3, "#e8efe8"); R(x + 31, b - 10, 5, 1, "#b8c4b8");
+  }
+  if (t >= 3) {                        // reading nook on stilts
+    R(x + 4, b - 10, 1, 10, "#5b3a20"); R(x + 24, b - 10, 1, 10, "#5b3a20"); brace(x + 5, b - 2, x + 12, b - 9);
+    deck(x + 2, b - 12, 25);
+    wood(x + 3, b - 27, 23, 15); roof(x + 14, b - 28, 13, 8, "#6a3fa0", "#4e2c78");
+    R(x + 7, b - 23, 4, 11, "#3b2716");
+    const rx = x + 18, ry = b - 21;
+    if (isNight()) { light(rx - 1, ry - 1, 4, 3, "#ffcf73", 10); light(rx, ry - 2, 2, 5, "#ffcf73", 0); }
+    else { R(rx - 1, ry - 1, 4, 3, "#5a6fa8"); R(rx, ry - 2, 2, 5, "#5a6fa8"); R(rx, ry, 2, 1, "#e0b04a"); }
+    for (let y = b - 9; y < b; y += 3) R(x + 13, y, 4, 1, "#a0703f");
+    if (t >= 4) {                      // telescope on the roof
+      R(x + 5, b - 31, 1, 3, "#4a4f5a"); R(x + 4, b - 29, 3, 1, "#4a4f5a");
+      R(x + 4, b - 33, 3, 2, "#b8c2cc"); R(x + 7, b - 35, 3, 2, "#c8d2dc"); R(x + 10, b - 36, 2, 2, "#d8e0e8"); R(x + 3, b - 32, 1, 1, "#4a4f5a");
+    }
+  } else if (t >= 1) {                 // crate of books
+    R(x + 8, b - 6, 9, 6, "#9c6b40"); R(x + 8, b - 6, 9, 1, "#b07a48"); R(x + 8, b - 3, 9, 1, "#6b4226");
+    R(x + 9, b - 9, 2, 3, "#c0392b"); R(x + 11, b - 10, 2, 4, "#2e5aa8"); R(x + 13, b - 8, 2, 2, "#27ae60"); R(x + 15, b - 9, 1, 3, "#e0b04a");
+  }
+}
+
+// Work: sawhorse, workbench, tool shed, pulley lift, zip line
+function T_drawWork(x, t) {
+  const b = GY;
+  if (t >= 5) {                        // zip line from the high cabin to a post by the shed
+    const x0 = CX + 44, y0 = b - 70, x1 = x + 39, y1 = b - 22;
+    R(x1, y1, 1, b - y1, "#5b3a20"); R(x1 - 1, y1 - 1, 3, 1, "#6b4226");
+    for (let i = 0; i <= x1 - x0; i++) R(x0 + i, Math.round(y0 + (y1 - y0) * i / (x1 - x0) + Math.sin(i / (x1 - x0) * Math.PI) * 3), 1, 1, "#3a2a1f");
+    const k = ghostMode ? -1 : (wt % 16) / 3;   // someone rides it every 16 seconds
+    if (k >= 0 && k < 1) {
+      const f = k * k, rx = x0 + (x1 - x0) * f, ry = y0 + (y1 - y0) * f + Math.sin(f * Math.PI) * 3;
+      R(rx, ry + 1, 1, 3, "#3a2a1f");
+      spr(VIL, rx - 2, ry + 3, { h: "#c9a04f", f: "#e8b98a", t: "#e74c3c", l: "#4a3a2a", b: "#2a1d14" }, false);
+    }
+  }
+  if (t >= 4) {                        // pulley lift up to the high deck
+    R(x + 1, b - 52, 1, 52, "#6b4226"); R(x - 9, b - 52, 12, 1, "#6b4226"); R(x - 9, b - 53, 2, 2, "#8a8f98");
+    const ly = ghostMode ? 24 : 14 + Math.round((Math.sin(wt * .5 + 1) + 1) * 15);
+    R(x - 8, b - 51, 1, ly, "#d8c79a"); R(x - 10, b - 51 + ly, 5, 4, "#8a5a34"); R(x - 10, b - 51 + ly, 5, 1, "#b07a48");
+  }
+  if (t >= 3) {                        // tool shed with a lean-to roof
+    wood(x + 21, b - 15, 16, 15);
+    for (let i = 0; i < 19; i++) R(x + 20 + i, b - 19 + Math.round(i * 4 / 19), 1, 2, i % 3 ? "#5a6a7a" : "#4a5a6a");
+    R(x + 25, b - 11, 5, 11, "#3b2716"); win(x + 32, b - 11, 2, 3);
+  }
+  if (t >= 2) {                        // workbench under a pegboard of tools
+    R(x + 3, b - 19, 15, 9, "#c08a58"); R(x + 3, b - 19, 15, 1, "#d8a46e");
+    R(x + 5, b - 17, 1, 5, "#5b3a20"); R(x + 4, b - 17, 3, 1, "#8a8f98");           // hammer
+    R(x + 9, b - 17, 4, 3, "#b8c2cc"); R(x + 9, b - 14, 1, 2, "#8a5a34");           // saw
+    R(x + 15, b - 17, 1, 5, "#c0392b");                                              // screwdriver
+    R(x + 2, b - 9, 17, 2, "#8a5a34"); R(x + 2, b - 9, 17, 1, "#a0703f"); R(x + 3, b - 7, 1, 7, "#6b4226"); R(x + 17, b - 7, 1, 7, "#6b4226");
+    R(x + 15, b - 11, 3, 2, "#4a4f5a");
+  }
+  if (t >= 1 && t < 3) {               // sawhorse with a plank
+    const sx = t >= 2 ? x + 22 : x + 14;
+    R(sx, b - 6, 1, 6, "#7a5230"); R(sx + 1, b - 6, 1, 6, "#7a5230"); R(sx + 8, b - 6, 1, 6, "#7a5230"); R(sx + 9, b - 6, 1, 6, "#7a5230");
+    R(sx - 1, b - 7, 12, 1, "#8a5a34"); R(sx - 3, b - 9, 15, 2, "#c9a06a"); R(sx - 3, b - 9, 15, 1, "#e0b97e");
+  }
+}
+
+// Personal: garden, hammock, a cat, birdhouses, a pond
+function T_drawPersonal(x, t) {
+  const b = GY;
+  if (t >= 2) {                        // hammock
+    R(x + 2, b - 13, 1, 13, "#6b4226"); R(x + 19, b - 13, 1, 13, "#6b4226");
+    for (let i = 0; i < 16; i++) { const y = b - 11 + Math.round(Math.sin(i / 15 * Math.PI) * 4); R(x + 3 + i, y, 1, 2, (i >> 1) % 2 ? "#e67e22" : "#f3e0a8"); }
+    if (t >= 3) {                      // the cat naps in it at night, sits up by day
+      const nap = isNight(), tail = ghostMode ? 0 : Math.sin(wt * 2) > .3 ? 1 : 0;
+      spr(nap ? CAT_NAP : CAT, x + 7, b - 18 + (nap ? 1 : 0) - (nap ? 0 : tail), { c: "#e08a3a", e: "#2a1d14", t: "#c0702a" }, false);
+    }
+  }
+  if (t >= 1) {                        // flower bed
+    R(x + 21, b - 2, 14, 2, "#5a3d25");
+    const fc = ["#e85a8a", "#ffd166", "#b48cff", "#f3efe6"];
+    for (let i = 0; i < 7; i++) { R(x + 22 + i * 2, b - 4, 1, 2, "#3f7a34"); R(x + 22 + i * 2, b - 5, 1, 1, fc[i % 4]); }
+    R(x + 20, b - 4, 1, 4, "#8a5a34"); R(x + 35, b - 4, 1, 4, "#8a5a34"); R(x + 20, b - 3, 16, 1, "#8a5a34");
+  }
+  if (t >= 4) {                        // birdhouses, with birds by day
+    for (const [hx, h, c] of [[x + 37, 16, "#c0392b"], [x + 42, 12, "#2e86c1"]]) {
+      R(hx + 2, b - h, 1, h, "#6b4226"); R(hx, b - h - 5, 5, 5, c); R(hx + 2, b - h - 3, 1, 1, "#2a1d14"); roof(hx + 2, b - h - 6, 3, 2, "#8a5a34", "#6b4226");
+    }
+    if (!isNight() && !ghostMode) for (let i = 0; i < 2; i++) R(x + 40 + Math.round(Math.sin(wt * 1.3 + i * 3) * 9), b - 30 + Math.round(Math.cos(wt * 2 + i) * 3), 2, 1, "#3a3f48");
+  }
+  if (t >= 5) {                        // pond with lily pads and a jumping fish
+    R(x + 48, b, 18, 2, "#2f6a9a"); R(x + 50, b - 1, 14, 1, "#3f7fb0"); R(x + 47, b - 1, 2, 1, "#8a8f98"); R(x + 65, b - 1, 2, 1, "#8a8f98");
+    R(x + 52, b, 3, 1, "#3f8a4a"); R(x + 60, b + 1, 2, 1, "#3f8a4a");
+    const j = ghostMode ? -1 : (wt % 9) / .8;
+    if (j >= 0 && j < 1) R(x + 55 + Math.round(j * 4), b - 2 - Math.round(Math.sin(j * Math.PI) * 6), 2, 1, "#ff9a4a");
+  }
+}
+
+/* The owl naps on the highest roof, then every minute or two flies two slow loops round
+   the tree and comes back. It blinks now and then. */
+const owl = { state: "perch", wait: 20, t: 0, dur: 20, sx: 1, lastX: null };
+function drawOwl(dt) {
+  const D = owl, p = WS.perch, px = p.x - 5, py = p.y - 9;
+  const pal = { o: "#8a6a4a", W: "#efe6d2", e: "#2a1d14", B: "#e0a83a", L: "#d8c3a0", y: "#e0a83a" };
+  if (D.state === "perch") {
+    D.wait -= dt;
+    if (D.wait <= 0) { D.state = "fly"; D.t = 0; D.dur = 16 + Math.random() * 8; D.sx = Math.random() < .5 ? 1 : -1; D.lastX = px; }
+    spr((wt % 4) < .15 ? OWL_BLINK : OWL, px, py, pal, false);
+    return;
+  }
+  D.t += dt;
+  if (D.t >= D.dur) { D.state = "perch"; D.wait = 60 + Math.random() * 60; return; }
+  const T = D.t, cy = Math.max(26, Math.min(p.y - 24, GY - 80)), rx = 90, ry = 14;
+  const a = D.sx * T / D.dur * Math.PI * 4;
+  const ex = CX - 6 + Math.sin(a) * rx, ey = cy - Math.cos(a) * ry + Math.sin(T * 1.7) * 3;
+  const ease = s => s * s * (3 - 2 * s), k = ease(Math.min(1, T / 2.5, (D.dur - T) / 2.5));
+  const x = px + (ex - px) * k, y = py + (ey - py) * k;
+  const dir = x >= (D.lastX == null ? x : D.lastX) ? 1 : -1; D.lastX = x;
+  spr((T % .6) < .3 ? OWL_FLAP : OWL_FLY, x - 1, y, pal, dir < 0);
+}
+
+const TH = PLACE === "treehouse";
+const drawCore = TH ? T_drawCore : K_drawCore, drawPersonal = TH ? T_drawPersonal : K_drawPersonal,
+  drawSchool = TH ? T_drawSchool : K_drawSchool, drawWork = TH ? T_drawWork : K_drawWork, drawOther = TH ? T_drawOther : K_drawOther;
+
 function catenary(x0, y0, x1, y1, sag) {
   const n = Math.abs(x1 - x0);
   for (let i = 0; i <= n; i++) {
     const f = i / n, x = x0 + (x1 - x0) * f, y = y0 + (y1 - y0) * f + Math.sin(f * Math.PI) * sag;
     R(x, y, 1, 1, "#3a2a1f");
-    if (i % 6 === 3) { if (isNight()) light(x, y + 1, 1, 2, "#ffb85c", 6); else R(x, y + 1, 1, 2, "#c0392b"); }
+    if (PLACE === "treehouse") { if (i % 5 === 2) { const c = ["#ffe39a", "#ff9ad0", "#9ad7ff"][(i / 5 | 0) % 3]; if (isNight()) light(x, y + 1, 1, 1, c, 5); else R(x, y + 1, 1, 1, "#d8d0bc"); } }
+    else if (i % 6 === 3) { if (isNight()) light(x, y + 1, 1, 2, "#ffb85c", 6); else R(x, y + 1, 1, 2, "#c0392b"); }
   }
 }
 
@@ -1687,7 +2084,8 @@ function ghostFor(name, key, drawNext, drawNow) {
 }
 /* Every building goes up in six phases. Walls fill the lower ~62% of the new part,
    the roof the rest. */
-const PHASES = [["STAKES", 0], ["FOOTING", .10], ["WALLS", .25], ["BEAMS", .60], ["ROOF", .75], ["FINISH", .92]];
+const PHASES = PLACE === "treehouse" ? [["PLAN", 0], ["POSTS", .10], ["FLOOR", .25], ["FRAME", .60], ["ROOF", .75], ["PAINT", .92]]
+  : [["STAKES", 0], ["FOOTING", .10], ["WALLS", .25], ["BEAMS", .60], ["ROOF", .75], ["FINISH", .92]];
 function phaseOf(f) { let i = 0; PHASES.forEach(([, a], j) => { if (f >= a) i = j; }); return i; }
 function phaseP(f, i) { const a = PHASES[i][1], b = i + 1 < PHASES.length ? PHASES[i + 1][1] : 1; return Math.max(0, Math.min(1, (f - a) / (b - a))); }
 function wallTopOf(box) { return Math.round(GY - (GY - box.y0) * .62); }
@@ -1760,7 +2158,7 @@ function syncSite(xp) {
 function coreSite() {
   const st = WS.stage;
   if (st >= STAGES.length - 1) { WS.siteX = null; return; }
-  const key = "c" + st + (WS.unlocked.has("banners") ? "b" : "") + LW + "x" + LH;
+  const key = "c" + st + (WS.unlocked.has("banners") || WS.unlocked.has("bunting") ? "b" : "") + LW + "x" + LH;
   const gh = ghostFor("core", key, () => drawCore(st + 1), () => drawCore(st));
   const info = drawSite(gh, WS.siteShown, true);
   WS.siteX = gh.box ? Math.round((gh.box.x0 + gh.box.x1) / 2) : CX;
@@ -1881,12 +2279,23 @@ function districtSite(k) {
   const n = G.clears[k] || 0, prevAt = t ? tiers[t - 1].at : 0, next = tiers[t];
   const gh = ghostFor("d-" + k, k + t + ":" + LW + "x" + LH, () => fn(x, t + 1), () => fn(x, t));
   drawSite(gh, (n - prevAt) / (next.at - prevAt), false);
-  plotSign(x + 1, Math.min(n, next.at) + "/" + next.at);
+  plotMarker(x + 3, TRACKS[k].color, (Math.min(n, next.at) - prevAt) / (next.at - prevAt));
+}
+// A small stake in the label's colour, with a thin bar showing how close the next building is (the Ledger has the numbers)
+function plotMarker(x, color, frac) {
+  R(x, GY - 9, 1, 9, "#5b3a20");
+  const wv = ghostMode ? 0 : Math.sin(wt * 3 + x) > 0 ? 1 : 0;
+  R(x + 1, GY - 9, 4, 1, color); R(x + 1, GY - 8, 3 + wv, 1, color); R(x + 1, GY - 7, 2, 1, color);
+  R(x - 3, GY - 1, 8, 1, "#3a2a1c");
+  const f = Math.round(8 * Math.max(0, Math.min(1, frac)));
+  if (f) R(x - 3, GY - 1, f, 1, color);
 }
 
 /* Stockpiles: one per label, on the ground in front of that label's buildings.
    Each piece is a task still open today (plus finished ones the knight hasn't fetched yet). */
-const PIECE = { work: [7, 4], school: [9, 3], personal: [8, 4], other: [5, 5] };   // width, height of one piece
+const MAT = PLACE === "treehouse" ? { work: "plank", school: "rope", personal: "log", other: "crate" } : { work: "stone", school: "plank", personal: "log", other: "crate" };
+const MAT_SIZE = { stone: [7, 4], plank: [9, 3], rope: [6, 4], log: [8, 4], crate: [5, 5] };
+const PIECE = Object.fromEntries(Object.entries(MAT).map(([k, m]) => [k, MAT_SIZE[m]]));   // width, height of one piece
 const STOCK = { other: 113, school: 152, work: 297, personal: 338 };               // left edge of each pile
 function stockCenter(k) { return STOCK[k] + Math.round((PIECE[k][0] + 1) * 2); }
 function stockCounts() {
@@ -1897,15 +2306,20 @@ function stockCounts() {
   return n;
 }
 function stockPiece(x, y, k, i) {
-  if (k === "work") {            // cut stone block
+  const m = MAT[k];
+  if (m === "stone") {           // cut stone block
     R(x, y, 7, 4, "#9a958c"); R(x, y, 7, 1, "#c1bbae"); R(x + 6, y, 1, 4, "#76726b"); R(x, y + 3, 7, 1, "#5e5a54");
     R(x + 2 + (i % 3), y + 1, 1, 1, "#85807a");
-  } else if (k === "school") {   // lumber plank
+  } else if (m === "plank") {    // lumber plank
     R(x, y, 9, 1, "#e0b97e"); R(x, y + 1, 9, 1, "#c29458"); R(x, y + 2, 9, 1, "#94703f"); R(x, y, 1, 3, "#7a5a30");
     R(x + 3 + (i % 4), y + 1, 2, 1, "#ad8048");
-  } else if (k === "personal") { // firewood log with a cut end
+  } else if (m === "rope") {     // coil of rope
+    R(x + 1, y, 4, 1, "#d8c79a"); R(x, y + 1, 6, 2, "#c9b27a"); R(x + 1, y + 3, 4, 1, "#a8925a"); R(x + 2, y + 1, 2, 2, "#8a7448");
+  } else if (m === "log") {      // firewood log with a cut end
     R(x, y, 8, 4, "#8a5a32"); R(x, y, 8, 1, "#a8743f"); R(x, y + 3, 8, 1, "#5e3a1d"); R(x + 2, y + 1, 2, 1, "#6e4527");
     R(x + 5, y, 3, 4, "#d6aa6e"); R(x + 6, y + 1, 1, 2, "#a77a46"); R(x + 5, y, 3, 1, "#e6c08a");
+  } else if (i % 3 === 2 && PLACE === "treehouse") {   // paint can
+    R(x, y, 5, 5, "#b8c2cc"); R(x, y, 5, 1, "#dfe5ec"); R(x, y + 2, 5, 2, ["#c0392b", "#2e86c1", "#27ae60"][(i / 3 | 0) % 3]); R(x + 4, y, 1, 5, "#8a8f98");
   } else if (i % 3 === 2) {      // barrel
     R(x, y, 5, 5, "#8a5a34"); R(x, y, 5, 1, "#a8743f"); R(x, y + 1, 5, 1, "#5b5f66"); R(x, y + 3, 5, 1, "#5b5f66"); R(x + 4, y, 1, 5, "#6b4226");
   } else {                       // crate
@@ -1918,7 +2332,7 @@ function drawStockpiles() {
   for (const k of TRACK_ORDER) {
     const [w, h] = PIECE[k], x0 = STOCK[k], n = counts[k];
     R(x0 - 1, base + 1, 4 * (w + 1) + 1, 1, "#3a2a1c");   // ground shadow
-    if (!n) { R(x0 + w, base, 3, 1, k === "work" ? "#8e8a83" : "#8a5a34"); continue; }   // just a scrap left
+    if (!n) { R(x0 + w, base, 3, 1, MAT[k] === "stone" ? "#8e8a83" : "#8a5a34"); continue; }   // just a scrap left
     let i = 0;
     for (let r = 0; r < 3 && i < n; r++) for (let c = 0; c < 4 - r && i < n; c++, i++) {
       stockPiece(x0 + Math.round(r * (w + 1) / 2) + c * (w + 1), base - h + 1 - r * h, k, i);
@@ -1935,6 +2349,8 @@ function drawSettlement() {
   drawWork(292, tierOf("work")); districtSite("work");
   drawPersonal(332, tierOf("personal")); districtSite("personal");
   drawStockpiles();
+  if (PLACE === "treehouse") { treehouseExtras(); return; }
+  drawOak();
   if (WS.unlocked.has("lanterns") || WS.feast) {
     catenary(112, GY - 14, 152, GY - 13, 4);
     catenary(194, GY - 24, 286, GY - 24, 6);
@@ -1948,6 +2364,56 @@ function drawSettlement() {
     R(CX + 14, GY - 5, 22, 1, "#8a5a34"); R(CX + 15, GY - 4, 1, 4, "#5b3a20"); R(CX + 34, GY - 4, 1, 4, "#5b3a20");
     const food = ["#c0702a", "#e0b04a", "#d23a3a", "#efe6d2", "#4f8f3e"];
     for (let i = 0; i < 9; i++) R(CX + 16 + i * 2, GY - 6, 1, 1, food[i % 5]);
+  }
+}
+
+// Treehouse: fairy lights through the branches, the carved bear, a sleepover picnic on Perfect Days
+function treehouseExtras() {
+  if (WS.unlocked.has("fairylights") || WS.feast) {
+    catenary(112, GY - 15, 152, GY - 14, 4);
+    catenary(CX - 46, GY - 46, CX + 6, GY - 64, 4);
+    catenary(310, GY - 17, 334, GY - 14, 3);
+  }
+  if (WS.unlocked.has("bear")) {
+    R(CX - 27, GY - 2, 10, 2, "#6b4a2e"); R(CX - 27, GY - 2, 10, 1, "#c9a06a");
+    spr(BEAR, CX - 26, GY - 11, { b: "#9c6b40", e: "#2a1d14", n: "#5b3a20" }, false);
+  }
+  if (WS.feast) {
+    R(CX + 20, GY - 1, 22, 1, "#c0504a"); for (let x = CX + 20; x < CX + 42; x += 4) R(x, GY - 1, 2, 1, "#efe6d2");
+    const food = ["#c0702a", "#e0b04a", "#d23a3a", "#efe6d2", "#4f8f3e"];
+    for (let i = 0; i < 8; i++) R(CX + 22 + i * 2 + (i > 3 ? 2 : 0), GY - 2, 1, 1, food[i % 5]);
+  }
+}
+
+// The acorn the knight planted in front of the Grand Castle, and the oak it grows into
+const OAK_X = CX - 36;
+function drawOak() {
+  const A = G.acorn;
+  if (!A) return;
+  const b = GY + 7, x = OAK_X, n = Math.min(A.grown, ACORN_DAYS);
+  if (WS.acornDrop != null) {                     // the acorn falling, a second or two after the banner
+    WS.acornDrop += 1 / 60;
+    const f = Math.min(1, WS.acornDrop / 1.6), y = Math.round(-6 + (b - 3 + 6) * f * f);
+    R(x - 1, y, 3, 3, "#8a5a2a"); R(x - 1, y, 3, 1, "#5b3a20");
+    if (f >= 1) { WS.acornDrop = null; sparkAt(x, b - 2, 16); }
+    return;
+  }
+  R(x - 3, b, 7, 1, "#4a3220");                  // the little mound
+  if (n === 0) { R(x, b - 2, 1, 2, "#6fae4a"); R(x + 1, b - 3, 1, 1, "#8fd06a"); return; }
+  if (n <= 2) {                                   // a sapling with a few leaves
+    const h = 3 + n * 3;
+    R(x, b - h, 1, h, "#6b8a3a");
+    for (let i = 0; i < n + 1; i++) { const ly = b - h + 1 + i * 2, d = i % 2 ? 1 : -2; R(x + d, ly, 2, 1, "#6fae4a"); }
+    R(x - 1, b - h - 1, 3, 1, "#8fd06a");
+    return;
+  }
+  const h = 6 + n * 3, r = n + 1;                 // a young oak, then a sturdy one
+  R(x, b - h, n >= ACORN_DAYS ? 2 : 1, h, "#6b4a2e"); R(x, b - h, 1, h, "#80593a");
+  leafBlob(x, b - h - r + 2, r);
+  if (n >= ACORN_DAYS) {
+    leafBlob(x - 4, b - h + 1, 4); leafBlob(x + 5, b - h + 1, 4);
+    if (!ghostMode && Math.random() < .03) sparkAt(x - 6 + Math.random() * 12, b - h - r * 2 + Math.random() * 8, 2);
+    R(x + 6, b - 7, 1, 7, "#5b3a20"); R(x + 4, b - 9, 9, 4, "#a8784a"); R(x + 4, b - 9, 9, 1, "#c08a58"); R(x + 12, b - 8, 1, 2, "#a8784a");   // a signpost pointing on
   }
 }
 
@@ -1965,6 +2431,13 @@ function knightWork(track, gain) {
 function knightBusy() { return knight.jobs.length > 0 || !!knight.carry || knight.state === "work" || knight.after === "pickup"; }
 const KN_SIT = ["...lllll..", "...b...bb."];
 function drawCarry(x, y, k) {
+  if (PLACE === "treehouse") {
+    if (k === "personal") { R(x + 2, y, 6, 2, "#7a4e2c"); R(x + 7, y, 1, 2, "#c9a06a"); }            // log
+    else if (k === "work") { R(x + 1, y, 8, 1, "#e0b97e"); R(x + 1, y + 1, 8, 1, "#a07a45"); }      // planks
+    else if (k === "school") { R(x + 3, y - 1, 4, 3, "#c9b27a"); R(x + 4, y, 2, 1, "#8a7448"); }    // rope
+    else { R(x + 3, y - 1, 4, 3, "#9c6b40"); R(x + 3, y - 1, 4, 1, "#6b4226"); }                    // crate
+    return;
+  }
   if (k === "personal") { R(x + 2, y, 6, 2, "#7a4e2c"); R(x + 7, y, 1, 2, "#c9a06a"); }          // log
   else if (k === "school") { R(x + 2, y, 6, 1, "#c9a06a"); R(x + 2, y + 1, 6, 1, "#a07a45"); }  // planks
   else if (k === "work") { R(x + 3, y - 1, 4, 3, "#9a958c"); R(x + 3, y - 1, 4, 1, "#b1ab9f"); } // stone block
@@ -1975,7 +2448,7 @@ function knightScreenPos() {
   return { x: (knight.x + 5 - OX) * innerWidth / LW, y: (GY - 18) * innerHeight / LH };
 }
 function syncChars() {
-  const want = { villager: WS.stage >= 7 ? 4 : WS.stage >= 5 ? 2 : 0, guard: WS.unlocked.has("barracks") ? 2 : 0 };
+  const want = { villager: WS.stage >= 7 ? 4 : WS.stage >= 5 ? 2 : 0, guard: WS.unlocked.has(PLACE === "treehouse" ? "zipline" : "barracks") ? 2 : 0 };
   if (WS.feast) want.villager += 4;
   for (const kind of ["villager", "guard"]) {
     let have = chars.filter(c => c.kind === kind);
@@ -2046,6 +2519,7 @@ function updateDrawChars(dt) {
   // horse at the stable
   if (WS.unlocked.has("stable")) spr(HORSE, 335, GY - 9, { h: "#8a5a34", m: "#3b2716", e: "#111", k: "#2a1d14" }, false);
   if (WS.unlocked.has("dragon")) drawDragon(dt);
+  if (WS.unlocked.has("owl")) drawOwl(dt);
   for (const c of chars) {
     c.frameT += dt;
     if (c.kind === "knight") {
@@ -2136,6 +2610,14 @@ function firework(x, y, colors) {
 }
 let nextNightFw = 10;
 function updateDrawSky(m, dt) {
+  if (WS.unlocked.has("fireflies") && skyD < .4) {   // fireflies drift round the tree after dark
+    for (let i = 0; i < 26; i++) {
+      if (Math.sin(wt * 1.9 + i * 1.7) < .2) continue;
+      const x = Math.round(128 + (i * 53) % 230 + Math.sin(wt * .35 + i) * 9), y = Math.round(GY - 8 - (i * 17) % 60 + Math.cos(wt * .5 + i * 2) * 5);
+      m.globalCompositeOperation = "lighter"; m.fillStyle = "rgba(200,255,120,.18)"; m.fillRect(x - 1, y - 1, 3, 3);
+      m.globalCompositeOperation = "source-over"; m.fillStyle = "#e8ff9a"; m.fillRect(x, y, 1, 1);
+    }
+  }
   if (WS.unlocked.has("fireworks") && skyD < .3 && wt > nextNightFw) {
     nextNightFw = wt + 12 + Math.random() * 14;
     firework(150 + Math.random() * 180, 30 + Math.random() * 50, [["#ff6b6b", "#ffd166"], ["#7ad7ff", "#efe6d2"], ["#b48cff", "#ffd166"]][Math.floor(Math.random() * 3)]);
@@ -2155,6 +2637,8 @@ function worldCelebrate(ev) {
   if (ev.kind === "beacon" && WS.beaconPos) sparkAt(WS.beaconPos.x, WS.beaconPos.y, 24);
   else if (ev.kind === "clear") { const c = TRACKS[ev.track].color; firework(SITES[ev.track], GY - 70, [c, "#efe6d2"]); }
   else if (ev.kind === "unlock") sparkAt(knight.x + 5, GY - 16, 20);
+  else if (ev.kind === "acorn") WS.acornDrop = 0;
+  else if (ev.kind === "sprout" || ev.kind === "oak") sparkAt(OAK_X, GY - 6, ev.kind === "oak" ? 40 : 18);
   else for (let i = 0; i < 4; i++) setTimeout(() => firework(top.x - 50 + Math.random() * 100, Math.max(20, top.y - 30 - Math.random() * 30),
     [["#ffd166", "#ff8a3d"], ["#7ad7ff", "#efe6d2"], ["#b48cff", "#ffd166"], ["#6fd49a", "#efe6d2"]][i]), i * 350);
 }
@@ -2256,6 +2740,10 @@ function layoutKeep() {
   if (mode !== "keep") { bh.style.top = ""; return; }
   bh.style.top = Math.round(document.querySelector(".left").getBoundingClientRect().bottom + 10) + "px";
 }
+document.querySelector(".gear-head > span").firstChild.textContent = TXT.ledgerHead + " ";
+document.querySelector(".gear-hint").textContent = TXT.hint;
+document.querySelector('#modes button[data-mode="keep"]').textContent = TXT.modeBtn;
+document.body.classList.add("place-" + PLACE);
 function setMode(m) {
   mode = m === "keep" ? "keep" : "normal";
   localStorage.setItem("mode", mode);
@@ -2284,9 +2772,9 @@ pushWorld();
 WS.siteShown = WS.siteTarget;   // no build-up animation on startup
 WS.prevStage = WS.stage; WS.prevShown = WS.siteShown; WS.ready = true;
 setMode(mode);
+{ const evs = acornEvents(false); if (evs.length) { saveGame(); queueEvents(evs); } }
 updateHud();
 tick();
-if (locked) showSwitch();
 load();
 setInterval(tick, 1000);
 setInterval(load, 60000);
