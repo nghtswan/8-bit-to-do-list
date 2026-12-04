@@ -230,6 +230,14 @@
   .gi-bar { height: 5px; background: #3a3442; margin: 6px 6px 0; overflow: hidden; }
   .gi-bar div { height: 100%; background: var(--gold); }
 
+  /* Switching worlds */
+  .switch { z-index: 10; }
+  .switch-card { width: min(620px, 70vw); }
+  .switch-body { font-size: 15px; line-height: 1.6; color: #d8cfbb; margin: 12px 0 18px; }
+  .switch-body b { color: #fff3d6; }
+  .switch-go { align-self: flex-start; font-family: var(--pix); font-size: 16px; color: #fff3d6; background: #3a3442; border: 2px solid #7a7088; border-radius: 3px; padding: 8px 16px; cursor: pointer; }
+  .switch-go.armed { background: #8b1e2d; border-color: #ff8a8a; }
+
   /* XP pops and banners */
   .xpfloat {
     position: fixed; z-index: 7; pointer-events: none; font-family: var(--pix); font-weight: 700; font-size: 24px;
@@ -267,6 +275,14 @@
     <div class="gear-head"><span>📜 Ledger of the Keep <span id="gearCount"></span></span><button id="gearClose">✕</button></div>
     <div class="gear-hint">Earn XP to grow the settlement. Finish every task under a label in one day to earn a clear for that part of the castle. Clear every label for a Perfect Day. Streaks count weekdays only: weekends never add to them or break them.</div>
     <div class="listwrap gear-scroll"><div class="zone up">▲</div><div class="list" id="gearGrid"></div><div class="zone down">▼</div></div>
+  </div>
+</div>
+
+<div class="gear switch" id="switch" hidden>
+  <div class="gear-card switch-card">
+    <div class="gear-head"><span id="switchTitle"></span></div>
+    <div class="switch-body" id="switchBody"></div>
+    <button class="switch-go" id="switchGo"></button>
   </div>
 </div>
 
@@ -518,6 +534,7 @@ function showCached() {
   if (!Object.keys(projects).length && cache.projects) projects = cache.projects;
   todayTasks = withPending(cache.today);
   openToday = todayTasks.length;
+  noteToday();
   render(withPending(cache[view]));
 }
 
@@ -538,7 +555,9 @@ async function flushOutbox() {
             await api("/tasks/" + encodeURIComponent(op.id) + "/close", { method: "POST" });
           }
         } else if (op.op === "add") {
-          await api("/tasks/quick", { method: "POST", body: JSON.stringify({ text: op.text }) });
+          const t = await api("/tasks/quick", { method: "POST", body: JSON.stringify({ text: op.text }) });
+          // Checked off while it was being sent: it now exists in Todoist, so complete it there too
+          if (!outbox.includes(op) && t && t.id) await api("/tasks/" + encodeURIComponent(t.id) + "/close", { method: "POST" });
         }
       } catch (e) {
         // Offline, rate-limited, server trouble or a bad token: keep the change and retry later
@@ -546,7 +565,7 @@ async function flushOutbox() {
         // Any other refusal from Todoist is permanent, so the change is dropped
       }
       if (op.op === "close") recentlyClosed.set(String(op.id), Date.now());
-      outbox.shift();
+      outbox = outbox.filter(o => o !== op);
       saveOutbox();
       online = true;
     }
@@ -556,7 +575,10 @@ async function flushOutbox() {
   }
 }
 
+let loadSeq = 0;
 async function load() {
+  if (locked) return;
+  const seq = ++loadSeq, v = view;   // a newer load (tab switch, refresh) makes this one stale
   if (!token()) {
     showMsg('Connect Todoist:<br>open <code>config.js</code> next to this page,<br>paste your API token, save, then refresh.<br><br>' +
       'Token: Todoist → Settings → Integrations → Developer.');
@@ -574,23 +596,26 @@ async function load() {
     const isOpen = t => !t.checked && !t.is_completed;
     const todayReq = getAll("/tasks/filter?query=" + encodeURIComponent(QUERIES.today));
     let tasks;
-    if (view === "inbox") {
+    if (v === "inbox") {
       const inbox = Object.values(projects).find(p => p.inbox_project || p.is_inbox_project);
       tasks = inbox ? await getAll("/tasks?project_id=" + inbox.id) : [];
-    } else if (view === "today") {
+    } else if (v === "today") {
       tasks = await todayReq;
     } else {
-      tasks = await getAll("/tasks/filter?query=" + encodeURIComponent(QUERIES[view]));
+      tasks = await getAll("/tasks/filter?query=" + encodeURIComponent(QUERIES[v]));
     }
     const todayRaw = (await todayReq).filter(isOpen);
+    if (seq !== loadSeq) return;
     tasks = tasks.filter(isOpen);
-    cache.today = todayRaw; cache[view] = tasks; cache.projects = projects; cache.at = Date.now();
+    cache.today = todayRaw; cache[v] = tasks; cache.projects = projects; cache.at = Date.now();
     saveCache();
     online = true;
     todayTasks = withPending(todayRaw);   // the boxes' progress always measures today
     openToday = todayTasks.length;
+    noteToday();
     render(withPending(tasks));
   } catch (e) {
+    if (seq !== loadSeq) return;
     if (e.status === 401 || e.status === 403) {
       showMsg("Todoist didn't accept the API token.<br>Check the token in <code>config.js</code>.");
       return;
@@ -610,8 +635,11 @@ async function syncCompleted() {
     const start = localToday(), end = new Date(start.getTime() + 86400000);
     const q = "?since=" + encodeURIComponent(start.toISOString()) + "&until=" + encodeURIComponent(end.toISOString());
     const items = await getAll("/tasks/completed/by_completion_date" + q);
+    const todayIso = localToday().toLocaleDateString("en-CA");   // YYYY-MM-DD in local time
     for (const it of items) {
       const src = it.item_object || it;
+      const due = (src.due && src.due.date) || "";
+      if (due && due.slice(0, 10) <= todayIso && !locked) G.hadToday[trackOf(src.labels || it.labels || [])] = true;
       award(it.task_id || it.id, src.priority || it.priority || 1, src.labels || it.labels || [], null);
     }
   } catch (e) { /* completed-task history is optional; local completions still earn XP */ }
@@ -716,7 +744,7 @@ document.getElementById("boxes").addEventListener("click", e => {
   }
   saveOutbox();
   award(id, Number(row.dataset.pri), JSON.parse(row.dataset.labels || "[]"), { x: r.left, y: r.top });
-  const wasLast = openToday === 1;
+  const wasLast = openToday === 1 && (todayTasks || []).some(x => String(x.id) === id);
   todayTasks = (todayTasks || []).filter(x => String(x.id) !== id);
   openToday = todayTasks.length;
   updateSummary();
@@ -824,21 +852,34 @@ function buildBoxes() {
 buildBoxes();
 
 /* ================= Game: XP, beacon, streaks, clears, rewards ================= */
-let G = loadGame();
-function loadGame() {
+/* ---------- One world at a time ----------
+   The Keep and Treehouse wallpapers share this computer's save, and a save belongs to one world.
+   Opening the other wallpaper offers to start over there: the world's progress is erased, but your
+   weekday streak and streak shields carry over, since they measure your habits, not the buildings. */
+const WORLD = "keep";
+const WORLDS = { keep: { name: "Keep", icon: "🏰" }, treehouse: { name: "Treehouse", icon: "🌳" } };
+let locked = false;
+function ownerOf(save) { return save && (save.lifetime > 0 || (save.unlocked || []).length) ? (save.world || "keep") : null; }
+const savedOwner = ownerOf(readJson("climb", null));
+if (savedOwner && savedOwner !== WORLD) locked = true;
+let G = loadGame(locked);
+G.world = WORLD;
+function loadGame(blank) {
   const fresh = {
     lifetime: 0, day: todayKey(), dayXp: 0, hit: false, streak: 0, lastHit: null, awarded: [], shields: 0,
     doneByTrack: {}, cleared: {}, perfect: false, clears: { school: 0, work: 0, personal: 0, other: 0 },
-    perfectDays: 0, bestStreak: 0, unlocked: [],
+    perfectDays: 0, bestStreak: 0, unlocked: [], hadToday: {}, world: WORLD,
   };
+  if (blank) return fresh;
   try {
     const g = Object.assign(fresh, JSON.parse(localStorage.getItem("climb") || "{}"));
     g.clears = Object.assign({ school: 0, work: 0, personal: 0, other: 0 }, g.clears);
     g.unlocked = (g.unlocked || []).filter(id => UNLOCKS.some(u => u.id === id));   // drop rewards from older versions
+    g.hadToday = g.hadToday || {};
     return g;
   } catch (e) { return fresh; }
 }
-function saveGame() { localStorage.setItem("climb", JSON.stringify(G)); }
+function saveGame() { if (!locked) localStorage.setItem("climb", JSON.stringify(G)); }
 // Streaks count weekdays only: Saturdays and Sundays never add to a streak or break it
 function parseKey(k) { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); }
 function missedWeekdays(lastKey) {   // weekdays strictly between the last lit beacon and today
@@ -869,7 +910,7 @@ function rollDay() {
     else G.streak = 0;
   }
   G.day = todayKey(); G.dayXp = 0; G.hit = false; G.awarded = [];
-  G.doneByTrack = {}; G.cleared = {}; G.perfect = false;
+  G.doneByTrack = {}; G.cleared = {}; G.perfect = false; G.hadToday = {};
   saveGame(); updateHud(); pushWorld();
 }
 
@@ -882,7 +923,7 @@ function addXp(gain) {
     G.hit = true;
     // Streaks count weekdays only: a weekend beacon still lights, but leaves the streak untouched
     const weekend = [0, 6].includes(new Date().getDay());
-    if (!weekend) {
+    if (!weekend && G.lastHit !== todayKey()) {
       G.streak = missedWeekdays(G.lastHit) === 0 ? G.streak + 1 : 1;
       G.lastHit = todayKey();
       G.bestStreak = Math.max(G.bestStreak || 0, G.streak);
@@ -895,6 +936,7 @@ function addXp(gain) {
 }
 
 function award(id, pri, labels, at) {
+  if (locked) return 0;
   rollDay();
   id = String(id);
   if (G.awarded.includes(id)) return 0;
@@ -916,17 +958,22 @@ function openByTrack() {
   return open;
 }
 
+// Remember which labels had something due today: only those can be cleared
+function noteToday() {
+  if (locked || !todayTasks) return;
+  todayTasks.forEach(t => { if (!t.pending) G.hadToday[trackOf(t.labels)] = true; });
+}
 // Clearing every task under a label today earns a clear for that part of the castle
 function checkClears() {
-  if (!todayTasks) return;
+  if (!todayTasks || locked) return;
   rollDay();
   const open = openByTrack(), events = [];
   let withTasks = 0, allClear = true;
   for (const k of TRACK_ORDER) {
     const done = G.doneByTrack[k] || 0, o = open[k] || 0;
-    if (done + o > 0) withTasks++;
+    if (done + o > 0 && G.hadToday[k]) withTasks++;
     if (o > 0) allClear = false;
-    if (o === 0 && done > 0 && !G.cleared[k]) {
+    if (o === 0 && done > 0 && G.hadToday[k] && !G.cleared[k]) {
       G.cleared[k] = true;
       G.clears[k] = (G.clears[k] || 0) + 1;
       const ev = { kind: "clear", track: k, bonus: TRACKS[k].bonus };
@@ -1022,6 +1069,53 @@ document.getElementById("gearBtn").addEventListener("click", () => {
 });
 document.getElementById("gear").addEventListener("click", e => {
   if (e.target.id === "gear" || e.target.id === "gearClose") document.getElementById("gear").hidden = true;
+});
+
+function showSwitch() {
+  const old = readJson("climb", {}) || {}, other = WORLDS[ownerOf(old)] || WORLDS.keep, me = WORLDS[WORLD];
+  const clears = Object.values(old.clears || {}).reduce((a, b) => a + b, 0);
+  const sk = old.streak || 0, sh = old.shields || 0;
+  document.getElementById("switchTitle").textContent = other.icon + " Your progress belongs to the " + other.name;
+  document.getElementById("switchBody").innerHTML =
+    "Starting the " + me.name + " here erases the " + other.name + "'s progress: <b>" + (old.lifetime || 0).toLocaleString() + " XP</b>, <b>" +
+    (old.unlocked || []).length + " rewards</b> and <b>" + clears + " clears</b>.<br>" +
+    "Your <b>" + sk + "-weekday streak</b>" + (sh ? " and <b>" + sh + " streak shield" + (sh === 1 ? "" : "s") + "</b>" : "") + " carry over, and today's finished tasks count again here.<br><br>" +
+    "To keep the " + other.name + ", switch Lively back to the " + other.name + " wallpaper.";
+  const btn = document.getElementById("switchGo");
+  btn.textContent = "Erase the " + other.name + " and start the " + me.name;
+  btn.classList.remove("armed");
+  document.getElementById("switch").hidden = false;
+}
+// Two clicks, so a stray click on the desktop can't erase anything
+let armTimer = 0;
+document.getElementById("switchGo").addEventListener("click", e => {
+  const btn = e.currentTarget;
+  if (!btn.classList.contains("armed")) {
+    btn.classList.add("armed"); btn.textContent = "Click again to erase it for good";
+    clearTimeout(armTimer); armTimer = setTimeout(showSwitch, 5000);
+    return;
+  }
+  clearTimeout(armTimer);
+  startHere();
+});
+function startHere() {
+  const old = readJson("climb", {}) || {};
+  G = loadGame(true);
+  Object.assign(G, { world: WORLD, streak: old.streak || 0, lastHit: old.lastHit || null, shields: old.shields || 0 });
+  G.bestStreak = activeStreak();   // gear for the streak you're on comes back with the next beacon
+  locked = false;
+  saveGame();
+  document.getElementById("switch").hidden = true;
+  knight.jobs = []; knight.carry = null;
+  pushWorld(); WS.siteShown = WS.siteTarget; WS.prevStage = WS.stage; WS.prevShown = WS.siteShown;
+  updateHud(); updateSummary();
+  load();
+}
+// The other wallpaper took the save over (two screens, or it was switched while this one kept running)
+addEventListener("storage", e => {
+  if (e.key !== "climb" || locked) return;
+  const owner = ownerOf(readJson("climb", null));
+  if (owner && owner !== WORLD) { locked = true; showSwitch(); }
 });
 
 // Big moments play one at a time so banners never overlap
@@ -1916,7 +2010,7 @@ function drawDragon(dt) {
 }
 
 // Northern lights on Perfect Day nights: slow curtains of green and violet
-function drawAurora(m, night) {
+function drawNorthernLights(m, night) {
   if (!WS.feast || night < .3) return;
   const a = Math.min(1, (night - .3) / .4), base = Math.round(GY * .18);
   for (let x = 0; x < LW; x += 2) {
@@ -2098,7 +2192,7 @@ function drawWorld(dt) {
   m.drawImage(skyCv, 0, 0);
   if (night > .05) for (const s of wstars) { m.globalAlpha = night * (.35 + .65 * Math.abs(Math.sin(wt * .7 + s.p))); m.fillStyle = s.warm ? "#ffe9b0" : "#e8ecff"; m.fillRect(s.x, s.y, 1, 1); }
   m.globalAlpha = 1;
-  drawAurora(m, night);
+  drawNorthernLights(m, night);
   drawSunMoon(m);
   drawClouds(m, dt);
   m.drawImage(hillCv, 0, 0);
@@ -2179,6 +2273,7 @@ WS.prevStage = WS.stage; WS.prevShown = WS.siteShown; WS.ready = true;
 setMode(mode);
 updateHud();
 tick();
+if (locked) showSwitch();
 load();
 setInterval(tick, 1000);
 setInterval(load, 60000);
