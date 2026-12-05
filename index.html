@@ -924,7 +924,7 @@ buildBoxes();
    and the knight's armor is his, whichever place he's building. */
 const SAVE_KEY = { keep: "climb", treehouse: "climb_treehouse" };
 const PLACE_INFO = { keep: { name: "the Keep", icon: "🏰" }, treehouse: { name: "the Treehouse", icon: "🌳" } };
-const CARRY = ["day", "dayXp", "hit", "streak", "lastHit", "shields", "awarded", "doneByTrack", "cleared", "perfect", "hadToday"];
+const CARRY = ["day", "dayXp", "hit", "streak", "lastHit", "shields", "awarded", "doneByTrack", "cleared", "perfect", "hadToday", "feastCaught"];
 let G = loadGame();
 function loadGame() {
   const fresh = {
@@ -984,7 +984,7 @@ function rollDay() {
     else G.streak = 0;
   }
   G.day = todayKey(); G.dayXp = 0; G.hit = false; G.awarded = [];
-  G.doneByTrack = {}; G.cleared = {}; G.perfect = false; G.hadToday = {};
+  G.doneByTrack = {}; G.cleared = {}; G.perfect = false; G.hadToday = {}; G.feastCaught = false;
   saveGame(); updateHud(); pushWorld();
 }
 
@@ -1188,7 +1188,8 @@ function gameEvent(ev) {
   if (ev.kind === "beacon") { icon = TXT.beaconIcon; title = TXT.Beacon.toUpperCase() + " LIT"; sub = "Daily goal reached" + (ev.weekend ? " · weekends don't count toward your streak" : ev.streak > 1 ? " · " + ev.streak + "-weekday streak" : ""); }
   else if (ev.kind === "stage") { icon = STAGES[ev.stage].icon; title = TXT.grows; sub = TXT.growsSub + " <b>" + STAGES[ev.stage].name + "</b>"; }
   else if (ev.kind === "clear") { const T = TRACKS[ev.track]; icon = T.icon; title = T.name.toUpperCase() + " CLEARED"; sub = "+" + ev.bonus + " XP" + (ev.shield ? " · 🛡 Streak shield earned" : ""); }
-  else if (ev.kind === "perfect") { icon = TXT.feastIcon; title = TXT.feast; sub = "Every label cleared · +" + PERFECT_BONUS + " XP · Perfect Day #" + ev.days; }
+  else if (ev.kind === "perfect") { icon = TXT.feastIcon; title = TXT.feast; sub = "Every label cleared · +" + PERFECT_BONUS + " XP · Perfect Day #" + ev.days + (G.feastCaught ? "" : "<br>But first, catch dinner: <b>click the chicken</b> to corner it"); }
+  else if (ev.kind === "caught") { icon = "🍗"; title = "CAUGHT IT!"; sub = PLACE === "treehouse" ? "The sleepover picnic is on" : "The feast is on"; }
   else if (ev.kind === "acorn") {
     icon = "🌰"; title = "AN ACORN FALLS";
     sub = (WS.unlocked.has("dragon") ? "Your dragon brings an acorn from far away" : "An acorn drops from the sky by the gate") + " · Light the beacon on " + ACORN_DAYS + " weekdays to grow it";
@@ -1505,6 +1506,11 @@ const VIL = [".hh..", "hffh.", ".ff..", "tttt.", "tttt.", "tttt.", ".l.l.", ".l.
 const VIL_W = [".hh..", "hffh.", ".ff..", "tttt.", "tttt.", "tttt.", "l...l", "l...l", "b...b"];
 const DRAGON = ["....w...........", "...ww.......gg..", "..www......gggge", ".wwww.....ggggg.", "..wwgggggggg....", "...ggggggggg....", "....gggggggg....", "...gg..g..gg....", "..g...gg...g....", ".g.............."];
 const DRAGON_UP = ["ww..............", ".www........gg..", "..www......gggge", "...ww.....ggggg.", "....gggggggg....", "...ggggggggg....", "....gggggggg....", "...gg..g..gg....", "..g...gg...g....", ".g.............."];
+// Dinner, on the run: facing right, beak b, comb r, eye e, legs y
+const HEN = ["....r..", "...wwr.", "...webb", "w.wwww.", "wwwwww.", ".wwww..", "..y.y.."];
+const HEN_RUN = ["....r..", "...wwr.", "...webb", "wwwwww.", ".wwwww.", ".wwww..", ".y...y."];
+const HEN_FLAP = ["w...r..", "ww.wwr.", ".wwwebb", "..wwww.", ".wwwww.", ".wwww..", "..y.y.."];
+const HEN_PAL = { w: "#efe6d2", r: "#d23a3a", e: "#2a1d14", b: "#e0a83a", y: "#e0a83a" };
 function spr(rows, x, y, pal, flip) {
   const w = rows[0].length;
   for (let r = 0; r < rows.length; r++) for (let c = 0; c < w; c++) {
@@ -2434,6 +2440,86 @@ function drawOak() {
   }
 }
 
+/* ---------- Catch the feast ----------
+   On a Perfect Day dinner makes a run for it. The chicken is faster than the knight and hops over him
+   at the edges, so he can't catch it alone: click it to corner it, then he dives, grabs it and carries
+   it to the table. Only then does the feast appear. */
+const hen = { active: false, x: 0, dir: 1, state: "run", t: 0, hop: null, pause: 0 };
+const HEN_LO = 120, HEN_HI = 360;
+function henNeeded() { return G.perfect && !G.feastCaught; }
+function feathers(x, y, n) { for (let i = 0; i < n; i++) P.push({ x, y, vx: (Math.random() - .5) * 40, vy: -8 - Math.random() * 20, life: .9, max: .9, c: Math.random() < .7 ? "#efe6d2" : "#d8cfbb", k: "spark" }); }
+function updateDrawHen(dt) {
+  if (!hen.active) {
+    if (!henNeeded() || knight.jobs.length || knight.carry === "hen" || knight.state === "work" || knight.after === "pickup" || knight.carry) return;
+    Object.assign(hen, { active: true, x: CX - 3, dir: Math.random() < .5 ? -1 : 1, state: "run", t: 0, hop: null, pause: 0 });
+    feathers(CX, GY - 6, 10);
+  }
+  hen.t += dt;
+  if (hen.state === "run") {
+    if (hen.hop) {                                   // hopping over the knight
+      hen.hop.t += dt / .55;
+      const f = Math.min(1, hen.hop.t);
+      hen.x = hen.hop.from + (hen.hop.to - hen.hop.from) * f;
+      if (f >= 1) hen.hop = null;
+    } else if (hen.pause > 0) hen.pause -= dt;
+    else {
+      const away = hen.x >= knight.x + 5 ? 1 : -1;
+      const near = Math.abs(hen.x - (knight.x + 2)) < 26;
+      hen.dir = near ? away : hen.dir;
+      hen.x += hen.dir * (near ? 30 : 16) * dt;
+      // cornered against an edge with the knight close: hop over his head to the other side
+      if ((hen.x <= HEN_LO || hen.x >= HEN_HI) && Math.abs(hen.x - knight.x) < 22) {
+        const to = Math.max(HEN_LO + 4, Math.min(HEN_HI - 4, knight.x + (hen.x <= HEN_LO ? 26 : -22)));
+        hen.hop = { from: hen.x, to, t: 0 }; hen.dir = to > hen.x ? 1 : -1; feathers(hen.x + 3, GY - 6, 4);
+      } else if (hen.x <= HEN_LO || hen.x >= HEN_HI) { hen.x = Math.max(HEN_LO, Math.min(HEN_HI, hen.x)); hen.dir *= -1; }
+      if (Math.random() < dt * .4) { hen.pause = .4 + Math.random() * .5; feathers(hen.x + 3, GY - 5, 2); }   // stops to peck, now and then
+    }
+  }
+  if (hen.state === "corner" && Math.random() < dt * 3) feathers(hen.x + 3, GY - 6, 1);
+  if (hen.state === "caught") return;
+  const hopY = hen.hop ? Math.round(Math.sin(Math.min(1, hen.hop.t) * Math.PI) * 18) : 0;
+  const rows = hen.state === "corner" || hen.hop ? ((hen.t % .2) < .1 ? HEN_FLAP : HEN) : hen.pause > 0 ? HEN : ((hen.t % .24) < .12 ? HEN_RUN : HEN);
+  spr(rows, hen.x, GY - 7 - hopY, HEN_PAL, hen.dir < 0);
+}
+// The knight's side of the chase; returns true while he's busy with it
+function knightChase(c, dt) {
+  if (c.carry === "hen") {
+    const table = CX + 22;
+    c.dir = table >= c.x ? 1 : -1;
+    c.x += c.dir * Math.min(Math.abs(table - c.x), 14 * dt);
+    if (Math.abs(table - c.x) < .5) {
+      c.carry = null; c.state = "idle"; c.timer = 2;
+      G.feastCaught = true; saveGame(); pushWorld();
+      sparkAt(table + 4, GY - 6, 24);
+      queueEvents([{ kind: "caught" }]);
+    }
+    c.state = c.carry ? "goto" : c.state;
+    return !!c.carry;
+  }
+  if (!hen.active || hen.state === "caught" || c.jobs.length) return false;
+  if (c.state === "dive") {
+    c.timer -= dt;
+    if (c.timer <= 0) { hen.state = "caught"; hen.active = false; c.carry = "hen"; c.state = "goto"; feathers(hen.x + 3, GY - 6, 18); }
+    return true;
+  }
+  const dx = hen.x - c.x;
+  c.dir = dx >= 0 ? 1 : -1;
+  c.state = "goto";
+  c.x += c.dir * Math.min(Math.abs(dx), (hen.state === "corner" ? 30 : 22) * dt);
+  if (hen.state === "corner" && Math.abs(dx) < 7) { c.state = "dive"; c.timer = .45; c.x = hen.x - c.dir * 6; }
+  return true;
+}
+// Click the chicken (anywhere near it) to corner it
+addEventListener("mousedown", e => {
+  if (mode !== "keep" || !hen.active || hen.state !== "run") return;
+  if (e.target.closest && e.target.closest(".panel, .hud, .box, .gear, .modes, button, input, a")) return;
+  const hx = (hen.x + 3 - OX) * innerWidth / LW, hy = (GY - 4) * innerHeight / LH;
+  const r = Math.max(36, innerWidth / LW * 10);
+  if (Math.hypot(e.clientX - hx, e.clientY - hy) > r) return;
+  hen.state = "corner"; hen.hop = null; hen.pause = 0;
+  feathers(hen.x + 3, GY - 6, 12);
+});
+
 /* ---------- Characters ---------- */
 const chars = [];
 const knight = { kind: "knight", x: CX + 20, dir: 1, state: "idle", timer: 2, target: CX, frameT: 0, jobs: [], carry: null };
@@ -2445,7 +2531,7 @@ function knightWork(track, gain) {
   if (!knightBusy()) WS.placedXp = G.lifetime - gain;   // the building shows everything except this new task
   knight.jobs.push({ track, gain });
 }
-function knightBusy() { return knight.jobs.length > 0 || !!knight.carry || knight.state === "work" || knight.after === "pickup"; }
+function knightBusy() { return knight.jobs.length > 0 || (!!knight.carry && knight.carry !== "hen") || knight.state === "work" || knight.after === "pickup"; }
 const KN_SIT = ["...lllll..", "...b...bb."];
 function drawCarry(x, y, k) {
   if (PLACE === "treehouse") {
@@ -2537,8 +2623,17 @@ function updateDrawChars(dt) {
   if (WS.unlocked.has("stable")) spr(HORSE, 335, GY - 9, { h: "#8a5a34", m: "#3b2716", e: "#111", k: "#2a1d14" }, false);
   if (WS.unlocked.has("dragon")) drawDragon(dt);
   if (WS.unlocked.has("owl")) drawOwl(dt);
+  updateDrawHen(dt);
   for (const c of chars) {
     c.frameT += dt;
+    if (c.kind === "knight" && knightChase(c, dt)) {
+      const pal = knightPal(false), flip = c.dir < 0, y = GY - 14;
+      if (c.state === "dive") {                      // a flying grab, low to the ground
+        spr(KN_TOP.concat(KN_LEGS.w1), c.x + c.dir * 3, y + 4, pal, flip);
+      } else spr(KN_TOP.concat((c.frameT % .24) < .12 ? KN_LEGS.w1 : KN_LEGS.w2), c.x, y, pal, flip);
+      if (c.carry === "hen") spr(HEN_FLAP, c.x + (c.dir > 0 ? 5 : -2), y - 1, HEN_PAL, flip);
+      continue;
+    }
     if (c.kind === "knight") {
       const restX = WS.stage <= 2 ? CX + 20 : CX + 24;
       const shouldRest = !c.jobs.length && !c.carry && skyD < .3 && WS.beacon;   // beacon nights: he rests by the fire
@@ -2746,7 +2841,7 @@ function drawWorld(dt) {
 function pushWorld() {
   WS.unlocked = new Set(G.unlocked);
   WS.beacon = G.hit;
-  WS.feast = G.perfect;
+  WS.feast = G.perfect && !!G.feastCaught;   // on a Perfect Day the feast waits until dinner is caught
   // In Keep view the knight moves the building along as he works; otherwise catch it up now
   if (mode !== "keep" || !knightBusy()) syncSite();
 }
