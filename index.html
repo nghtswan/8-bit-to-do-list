@@ -602,9 +602,22 @@ function forgetTask(id) {
 }
 // A subtask with no box label of its own counts under its parent's label (nested as deep as you like).
 // Parents that aren't in the loaded lists are looked up once and remembered.
+// Adds the undated subtasks (and their subtasks) of anything in the list. A subtask with its own
+// date already shows up on that date, so it isn't pulled forward.
+function withSubtasks(list, all) {
+  const ids = new Set(list.map(t => String(t.id)));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const t of all) {
+      if (t.parent_id && !t.due && ids.has(String(t.parent_id)) && !ids.has(String(t.id))) { list.push(t); ids.add(String(t.id)); grew = true; }
+    }
+  }
+  return list;
+}
+
 async function inheritLabels(tasks) {
   const known = cache.parents || (cache.parents = {});
-  const note = t => { known[String(t.id)] = { labels: t.labels || [], parent_id: t.parent_id ? String(t.parent_id) : null }; };
+  const note = t => { known[String(t.id)] = { labels: t.labels || [], parent_id: t.parent_id ? String(t.parent_id) : null, content: t.content || "" }; };
   tasks.forEach(t => { if (t && t.id && !t.pending) note(t); });
   for (const t of tasks) {
     if (!t || !t.parent_id || trackOf(t.labels) !== "other") continue;
@@ -696,6 +709,8 @@ async function load() {
     }
     const isOpen = t => !t.checked && !t.is_completed;
     const todayReq = getAll("/tasks/filter?query=" + encodeURIComponent(QUERIES.today));
+    const allReq = getAll("/tasks");
+    allReq.catch(() => {});   // handled where it's awaited
     let tasks;
     if (v === "inbox") {
       const inbox = Object.values(projects).find(p => p.inbox_project || p.is_inbox_project);
@@ -707,6 +722,13 @@ async function load() {
     }
     const todayRaw = (await todayReq).filter(isOpen);
     tasks = tasks.filter(isOpen);
+    // Subtasks with no date of their own don't match a date filter, so bring them in under their parent
+    try {
+      const all = (await allReq).filter(isOpen);
+      await inheritLabels(all);
+      withSubtasks(todayRaw, all);
+      if (v !== "inbox") withSubtasks(tasks, all);
+    } catch (e) { /* the subtask list is extra: carry on with what the filters gave */ }
     await inheritLabels(tasks.concat(todayRaw));
     if (seq !== loadSeq) return;
     cache.today = todayRaw; cache[v] = tasks; cache.projects = projects; cache.at = Date.now();
@@ -772,6 +794,8 @@ async function syncCompleted() {
 function taskHtml(t, i, k) {
   const proj = projects[t.project_id];
   const meta = [];
+  const parent = t.parent_id && cache.parents && cache.parents[String(t.parent_id)];
+  if (parent && parent.content) meta.push("↳ " + esc(parent.content.replace(/[*_`\[\]]/g, "").slice(0, 32)));
   const due = dueDate(t);
   if (due) {
     const dl = dayLabel(due);
