@@ -2988,6 +2988,63 @@ function drawSunMoon(m) {
     m.fillStyle = "#c9c5b2"; m.fillRect(x - 2, y - 1, 2, 2); m.fillRect(x + 2, y + 2, 1, 1); m.fillRect(x + 1, y - 3, 2, 1);
   }
 }
+/* On a full-moon night a wolf climbs the far mountains to the highest peak, sits, and howls now and then.
+   The moon's age is counted from a known new moon (6 Jan 2000, 18:14 UTC); "full" is within a day or so of mid-cycle. */
+const SYNODIC = 29.530588853, NEW_MOON0 = Date.UTC(2000, 0, 6, 18, 14);
+const moonAge = () => (((Date.now() - NEW_MOON0) / 864e5) % SYNODIC + SYNODIC) % SYNODIC;
+const isFullMoon = () => Math.abs(moonAge() - SYNODIC / 2) < 1.2;
+const WOLF_SPR = {   // facing right; the bottom row stands on the ridge
+  w1:   ["..........#..", ".........###.", "#.......#####", ".########....", ".#######.....", "..#.#..#.#...", "..#..#.#..#.."],
+  w2:   ["..........#..", ".........###.", "#.......#####", ".########....", ".#######.....", "..#.#..#.#...", ".#..#...#.#.."],
+  sit:  ["......#..", ".....###.", ".....####", "....###..", "...####..", "..#####..", ".######..", "#######..", "...#.##..", "...#.##.."],
+  howl: [".......#.", "......##.", "....####.", ".....##..", "....###..", "...####..", "..#####..", ".######..", "#######..", "...#.##.."],
+};
+const wolf = { on: false, x: 0, dir: 1, state: "off", t: 0, from: 0, peak: 0, waves: [] };
+function wolfSpot() {
+  // the middle of the screen is under the task panel, so take the tallest peak out to either side
+  let peak = 30;
+  for (let x = 30; x < LW - 30; x++) if ((x < LW * .27 || x > LW * .73) && ridgeFar[x] < ridgeFar[peak]) peak = x;
+  const dir = peak < LW / 2 ? -1 : 1;   // climb up from the outer edge's side
+  let from = Math.max(2, Math.min(LW - 3, peak + dir * 80));
+  for (let x = from; dir > 0 ? x > peak + 20 : x < peak - 20; x -= dir) if (ridgeFar[x] > ridgeFar[from]) from = x;
+  return { peak, from, dir: -dir };
+}
+function drawWolf(m, dt, night) {
+  const want = night > .7 && isFullMoon();
+  if (wolf.size !== LH) { wolf.state = "off"; wolf.size = LH; }   // the mountains were redrawn for a new screen size
+  if (want && wolf.state === "off") { const s = wolfSpot(); Object.assign(wolf, s, { x: s.from, state: "climb", t: 0, waves: [] }); }
+  if (!want && wolf.state !== "off" && wolf.state !== "leave") { wolf.state = "leave"; wolf.dir = -wolf.dir; }
+  if (wolf.state === "off") return;
+  wolf.t += dt;
+  if (wolf.state === "climb") { wolf.x += 7 * dt * wolf.dir; if ((wolf.x - wolf.peak) * wolf.dir >= 0) { wolf.x = wolf.peak; wolf.state = "sit"; wolf.t = 0; } }
+  else if (wolf.state === "sit" && wolf.t > 3 + (wolf.peak % 3)) { wolf.state = "howl"; wolf.t = 0; }
+  else if (wolf.state === "howl") {
+    if (Math.floor(wolf.t * 2.5) !== Math.floor((wolf.t - dt) * 2.5) && wolf.t < 2.6) wolf.waves.push({ r: 0 });
+    if (wolf.t > 3.2) { wolf.state = "sit"; wolf.t = -2 - Math.random() * 4; }
+  }
+  else if (wolf.state === "leave") { wolf.x += 7 * dt * wolf.dir; if ((wolf.x - wolf.from) * wolf.dir >= 0) { wolf.state = "off"; return; } }
+  const walking = wolf.state === "climb" || wolf.state === "leave";
+  const spr = walking ? WOLF_SPR[Math.floor(wolf.t * 6) % 2 ? "w1" : "w2"] : WOLF_SPR[wolf.state === "howl" ? "howl" : "sit"];
+  const w = spr[0].length, cx = Math.round(wolf.x), gy = ridgeFar[Math.max(0, Math.min(LW - 1, cx))] + 1;
+  const x0 = cx - (w >> 1), y0 = gy - spr.length, flip = wolf.dir < 0;
+  m.fillStyle = "#0b0e1c";
+  for (let r = 0; r < spr.length; r++) for (let c = 0; c < w; c++) {
+    if (spr[r][flip ? w - 1 - c : c] !== "#") continue;
+    const px = x0 + c, py = y0 + r;
+    if (px < 0 || px >= LW || py >= ridgeMid[px]) continue;   // he walks out from behind the nearer hills
+    m.fillRect(px, py, 1, 1);
+  }
+  // the howl: faint rings drifting up from his muzzle
+  const mx = flip ? x0 + w - 1 - 7 : x0 + 7, my = y0;
+  for (let i = wolf.waves.length - 1; i >= 0; i--) {
+    const v = wolf.waves[i]; v.r += 9 * dt;
+    if (v.r > 14) { wolf.waves.splice(i, 1); continue; }
+    m.globalAlpha = .55 * (1 - v.r / 14); m.fillStyle = "#dfe6ff";
+    const r = Math.round(v.r);
+    for (let a = -1.25; a <= .15; a += .18) m.fillRect(Math.round(mx + (flip ? -1 : 1) * (1 + Math.cos(a) * r)),Math.round(my - 1 + Math.sin(a) * r), 1, 1);
+  }
+  m.globalAlpha = 1;
+}
 function drawClouds(m, dt) {
   const h = hourNow(), night = skyD < .4, warm = !night && (h > 16.8 || h < 8);
   const col = night ? "#353d60" : warm ? "#f2c6b4" : "#ffffff", sh = night ? "#272e4a" : warm ? "#c99aa6" : "#d8e4f0";
@@ -3025,6 +3082,7 @@ function drawWorld(dt) {
   drawSunMoon(m);
   drawClouds(m, dt);
   m.drawImage(hillCv, 0, 0);
+  drawWolf(m, dt, night);
   // foreground: ground, buildings, people
   g = fgx; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, LW, LH); lights.length = 0;
   g.setTransform(1, 0, 0, 1, -OX, 0);   // from here on, draw in world coordinates
