@@ -2263,11 +2263,29 @@ function workY(box, f) {
   if (i === 3 || i === 4) return Math.round(wt - (wt - box.y0) * p);
   return box.y0;
 }
-// Newly laid rows show a shade lighter, then weather to match the rest over a few seconds
-const FRESH_FADE = 4;
-function freshGlow(gh, wy, i, strip) {
+// Newly laid rows show pale and fresh: bright for a moment, then a soft wash that weathers away
+const FRESH_FADE = 45;
+function freshAlpha(age) {
+  if (age < 1.5) return .7;
+  if (age < 3) return .7 - .4 * (age - 1.5) / 1.5;
+  return .3 * Math.max(0, 1 - (age - 3) / (FRESH_FADE - 3));
+}
+// a copy of a layer's pixels in one pale colour, so fresh work reads lighter even on dark wood
+function freshTint(gh, which) {
+  gh.tints = gh.tints || {};
+  let t = gh.tints[which];
+  if (!t || t.cv.width !== WW || t.cv.height !== LH) { const c = document.createElement("canvas"); c.width = WW; c.height = LH; t = gh.tints[which] = { cv: c, key: null }; }
+  if (t.key !== gh.key) {
+    const x = t.cv.getContext("2d");
+    x.globalCompositeOperation = "source-over"; x.clearRect(0, 0, WW, LH); x.drawImage(gh[which], 0, 0);
+    x.globalCompositeOperation = "source-in"; x.fillStyle = "#fff3cf"; x.fillRect(0, 0, WW, LH); x.globalCompositeOperation = "source-over";
+    t.key = gh.key;
+  }
+  return t.cv;
+}
+function freshGlow(gh, wy, i) {
   if (gh.freshKey !== gh.key) { gh.freshKey = gh.key; gh.fresh = []; gh.lastWy = wy; }
-  const layer = i === 3 ? gh.frame : gh.cv;
+  const layer = freshTint(gh, i === 3 ? "frame" : "cv");
   if (WS.ready && i >= 2 && wy < gh.lastWy) {
     const last = gh.fresh[gh.fresh.length - 1];
     if (last && last.layer === layer && last.ya === gh.lastWy && last.age < .5) last.ya = wy;
@@ -2275,15 +2293,15 @@ function freshGlow(gh, wy, i, strip) {
   }
   gh.lastWy = wy;
   if (!gh.fresh.length) return;
-  g.globalCompositeOperation = "lighter";
   for (const f of gh.fresh) {
     f.age += dtCur;
-    const k = 1 - f.age / FRESH_FADE;
-    if (k <= 0) continue;
-    g.globalAlpha = .4 * k * k;
-    strip(f.layer, f.ya, f.yb);
+    const a = freshAlpha(f.age);
+    if (a <= 0) continue;
+    g.globalAlpha = a;
+    const bx = gh.box.x0 - 1, bw = gh.box.x1 - gh.box.x0 + 3, ya = Math.max(0, f.ya);   // only the building site, not older work beside it
+    if (f.yb > ya) g.drawImage(f.layer, bx, ya, bw, f.yb - ya, bx, ya, bw, f.yb - ya);
   }
-  g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+  g.globalAlpha = 1;
   gh.fresh = gh.fresh.filter(f => f.age < FRESH_FADE);
 }
 function drawSite(gh, frac, big) {
@@ -2312,7 +2330,7 @@ function drawSite(gh, frac, big) {
   if (i === 3) strip(gh.frame, wy, wt);                                // timber frame rising
   if (i === 4) { strip(gh.frame, y0, wt); strip(gh.cv, wy, wt); }     // roof covering the frame
   if (i === 5) strip(gh.cv, y0, wt);
-  freshGlow(gh, wy, i, strip);
+  freshGlow(gh, wy, i);
   // scaffolding up to just above the work; it comes down during Finish
   let top = Math.max(y0 - 2, wy - 6);
   if (i >= 2) {
