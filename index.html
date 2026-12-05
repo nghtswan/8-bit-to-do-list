@@ -852,6 +852,17 @@ function updateSummary() {
 }
 
 /* ---------- Interactions ---------- */
+// Open subtasks of a task, at any depth, from what's loaded
+function subtasksOf(id) {
+  const pool = new Map();
+  lastTasks.concat(todayTasks || []).forEach(t => { if (!t.pending) pool.set(String(t.id), t); });
+  const out = [], ids = new Set([String(id)]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const t of pool.values()) if (t.parent_id && ids.has(String(t.parent_id)) && !ids.has(String(t.id))) { ids.add(String(t.id)); out.push(t); grew = true; }
+  }
+  return out;
+}
 // Completing takes effect instantly (even offline); Todoist is updated through the sync queue
 document.getElementById("boxes").addEventListener("click", e => {
   const btn = e.target.closest(".check");
@@ -872,14 +883,26 @@ document.getElementById("boxes").addEventListener("click", e => {
   }
   saveOutbox();
   award(id, Number(row.dataset.pri), JSON.parse(row.dataset.labels || "[]"), { x: r.left, y: r.top });
-  const wasLast = openToday === 1 && (todayTasks || []).some(x => String(x.id) === id);
-  todayTasks = (todayTasks || []).filter(x => String(x.id) !== id);
+  // Todoist completes a task's subtasks along with it, so they finish here too (no separate close needed)
+  const gone = new Set([id]);
+  subtasksOf(id).forEach((st, n) => {
+    const sid = String(st.id);
+    gone.add(sid);
+    recentlyClosed.set(sid, Date.now());
+    forgetTask(sid);
+    const srow = document.querySelector('.task[data-id="' + CSS.escape(sid) + '"]');
+    if (srow) srow.classList.add("done");
+    setTimeout(() => { award(sid, st.priority || 1, st.labels || [], null); updateSummary(); checkClears(); }, 250 * (n + 1));
+  });
+  const today = todayTasks || [];
+  const wasLast = today.length > 0 && today.every(x => gone.has(String(x.id))) && today.some(x => String(x.id) === id);
+  todayTasks = today.filter(x => !gone.has(String(x.id)));
   openToday = todayTasks.length;
   updateSummary();
   checkClears();
   syncStatus();
   if (wasLast && mode === "normal") setTimeout(celebrate, 300);
-  setTimeout(() => render(lastTasks.filter(x => String(x.id) !== id)), 450);
+  setTimeout(() => render(lastTasks.filter(x => !gone.has(String(x.id)))), 450);
   flushOutbox().then(() => { if (!outbox.length) setTimeout(load, 1500); });
 });
 
@@ -2407,13 +2430,6 @@ function coreSite() {
     for (let k = 0; k < 14; k++) P.push({ x: b.x0 + Math.random() * (b.x1 - b.x0), y: GY - 2 - Math.random() * 3, vx: (Math.random() - .5) * 8, vy: -2 - Math.random() * 4, life: 1.6, max: 1.6, c: "#c4b494", k: "smoke" });
   }
   drawCrane(b, info);
-  if (WS.finish) return;   // the finished building's banner has the stage for a few seconds
-  // the current phase hangs from the scaffolding (or stands on a post before there is any)
-  const text = PHASES[info.i][0] + " " + (info.i + 1) + "/" + PHASES.length, sw = text.length * 4 + 3;
-  const sx = Math.round(info.cx - sw / 2), sy = Math.max(2, Math.min(info.top - 12, WS.siteShown >= .75 ? b.y0 - 20 : 999));
-  // before there's scaffolding, the sign hangs over the blueprint like its title
-  if (info.i >= 2) { R(sx + 2, sy + 9, 1, info.top - sy - 9, "#3a2a1f"); R(sx + sw - 3, sy + 9, 1, info.top - sy - 9, "#3a2a1f"); }
-  signBoard(sx, info.i < 2 ? Math.max(2, b.y0 - 12) : sy, text);
 }
 
 // Moments: the crane lifts a stone at 25% and a beam at 50%; topping out at 75%; the finish at 100%
@@ -2472,11 +2488,6 @@ const DIG = { "0": "111101101101111", "1": "010110010010111", "2": "111001111100
   F: "111100110100100", G: "011100101101011", H: "101101111101101", I: "111010010010111", K: "101101110101101", L: "100100100100111",
   M: "101111111101101", N: "110101101101101", O: "010101101101010", P: "110101110100100", R: "110101110101101", S: "011100010001110",
   T: "111010010010010", U: "101101101101111", W: "101101111111101" };
-function signBoard(x, y, text) {
-  const w = text.length * 4 + 3;
-  R(x, y, w, 9, "#a8784a"); R(x, y, w, 1, "#c08a58"); R(x, y + 8, w, 1, "#6b4226");
-  pixText(text, x + 2, y + 2, "#2a1d14");
-}
 function pixText(s, x, y, c) {
   for (const ch of s) { const d = DIG[ch]; if (d) for (let i = 0; i < 15; i++) if (d[i] === "1") R(x + i % 3, y + (i / 3 | 0), 1, 1, c); x += 4; }
 }
