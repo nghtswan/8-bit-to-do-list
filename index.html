@@ -2330,26 +2330,43 @@ function freshTint(gh, which) {
   }
   return t.cv;
 }
-function freshGlow(gh, wy, i) {
-  if (gh.freshKey !== gh.key) { gh.freshKey = gh.key; gh.fresh = []; gh.lastWy = wy; }
-  const layer = freshTint(gh, i === 3 ? "frame" : "cv");
-  if (WS.ready && i >= 2 && wy < gh.lastWy) {
+// Every bit of progress lights up the edge the builders are working on: the rows just laid,
+// and at least the top few rows of the work, so even a small task shows where it went
+function freshGlow(gh, wy, i, f) {
+  if (gh.freshKey !== gh.key) { gh.freshKey = gh.key; gh.fresh = []; gh.lastWy = wy; gh.lastF = f; }
+  const grew = WS.ready && f > gh.lastF + 1e-6;
+  if (grew) {
+    const b = gh.box, w = b.x1 - b.x0 + 1;
+    let band;
+    if (i < 2) {   // stakes and footing: light the string line or the stones laid so far
+      const fw = i === 1 ? Math.max(1, Math.round(w * phaseP(f, 1))) : w;
+      band = { ground: true, ya: i === 1 ? GY - 2 : GY - 3, yb: i === 1 ? GY : GY - 2, xb: b.x0 + fw };
+    } else {
+      const layer = freshTint(gh, i === 3 ? "frame" : "cv");
+      band = { layer, ya: wy, yb: Math.min(GY, Math.max(gh.lastWy, wy + 5)) };
+    }
     const last = gh.fresh[gh.fresh.length - 1];
-    if (last && last.layer === layer && last.ya === gh.lastWy && last.age < .5) last.ya = wy;
-    else gh.fresh.push({ ya: wy, yb: gh.lastWy, layer, age: 0 });
+    if (last && last.age < .5 && !!last.ground === !!band.ground && last.layer === band.layer) {
+      last.ya = Math.min(last.ya, band.ya); last.yb = Math.max(last.yb, band.yb); last.xb = band.xb; last.age = 0;
+    } else {
+      band.age = 0; gh.fresh.push(band);
+      sparkAt(Math.round((b.x0 + b.x1) / 2), band.ya, 8);
+    }
   }
-  gh.lastWy = wy;
+  gh.lastWy = wy; gh.lastF = f;
   if (!gh.fresh.length) return;
-  for (const f of gh.fresh) {
-    f.age += dtCur;
-    const a = freshAlpha(f.age);
+  const bx = gh.box.x0 - 1, bw = gh.box.x1 - gh.box.x0 + 3;   // only the building site, not older work beside it
+  for (const fr of gh.fresh) {
+    fr.age += dtCur;
+    const a = freshAlpha(fr.age);
     if (a <= 0) continue;
     g.globalAlpha = a;
-    const bx = gh.box.x0 - 1, bw = gh.box.x1 - gh.box.x0 + 3, ya = Math.max(0, f.ya);   // only the building site, not older work beside it
-    if (f.yb > ya) g.drawImage(f.layer, bx, ya, bw, f.yb - ya, bx, ya, bw, f.yb - ya);
+    const ya = Math.max(0, fr.ya);
+    if (fr.ground) R(gh.box.x0, ya, fr.xb - gh.box.x0, fr.yb - ya, "#fff3cf");
+    else if (fr.yb > ya) g.drawImage(fr.layer, bx, ya, bw, fr.yb - ya, bx, ya, bw, fr.yb - ya);
   }
   g.globalAlpha = 1;
-  gh.fresh = gh.fresh.filter(f => f.age < FRESH_FADE);
+  gh.fresh = gh.fresh.filter(fr => fr.age < FRESH_FADE);
 }
 function drawSite(gh, frac, big) {
   if (!gh || !gh.box) return null;
@@ -2377,7 +2394,7 @@ function drawSite(gh, frac, big) {
   if (i === 3) strip(gh.frame, wy, wt);                                // timber frame rising
   if (i === 4) { strip(gh.frame, y0, wt); strip(gh.cv, wy, wt); }     // roof covering the frame
   if (i === 5) strip(gh.cv, y0, wt);
-  freshGlow(gh, wy, i);
+  freshGlow(gh, wy, i, f);
   // scaffolding up to just above the work; it comes down during Finish
   let top = Math.max(y0 - 2, wy - 6);
   if (i >= 2) {
